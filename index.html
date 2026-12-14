@@ -9,7 +9,7 @@ if(!/^[A-Za-z0-9+/]{43}$/.test(raw)){note.textContent='请用收到的完整邀�
 if(!navigator.serviceWorker||!window.crypto?.subtle||!window.DecompressionStream){note.textContent='请用新版 Safari 或 Chrome 打开完整邀请链接。';return}
 try{
 const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.charCodeAt(0)),{name:'AES-GCM'},false,['decrypt'])
-const encrypted=await (await fetch('./8bc05cabd7c10f09a409e510e3ab74d8.bin')).arrayBuffer()
+const encrypted=await (await fetch('./cd906697758cb194dfb12734d642b9b7.bin')).arrayBuffer()
 const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:encrypted.slice(0,12),additionalData:new TextEncoder().encode('entry')},key,encrypted.slice(12))
 const {html,files}=JSON.parse(new TextDecoder().decode(data))
 const worker='./sw.js?v=2'
