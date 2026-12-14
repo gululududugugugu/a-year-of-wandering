@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>A Year of Wandering</title>
-<style>body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at center,#363762,#0d142f);color:#fff1d4;display:grid;place-content:center;text-align:center;font:16px Georgia,serif;line-height:2;padding:0 9vw}i{font-size:32px;animation:p 1.6s ease-in-out infinite alternate}@keyframes p{to{opacity:.28}}progress{width:min(220px,60vw);height:5px;accent-color:#ffdfa7;margin:auto}</style>
+<meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{margin:0;min-height:100vh;min-height:100dvh;background:radial-gradient(ellipse at center,#363762,#0d142f);color:#fff1d4;display:grid;place-content:center;text-align:center;font:16px Georgia,serif;line-height:2;padding:0 9vw}i{font-size:32px;animation:p 1.6s ease-in-out infinite alternate}@keyframes p{to{opacity:.28}}progress{width:min(220px,60vw);height:5px;accent-color:#ffdfa7;margin:auto}</style>
 <i>✧</i><p id="statusLine">正在打开收藏匣…</p>
 <progress id="meter" max="100"></progress><script>
 (async()=>{
@@ -85,7 +85,7 @@ function bind(el){
  el.querySelectorAll('img[data-file],video[data-file]').forEach(n=>picture(n,n.dataset.file))
 }
 document.open()
-document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer">'))
+document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{height:100%}</style>'))
 document.close()
 window.travelImage=picture
 window.travelAsset=asset
