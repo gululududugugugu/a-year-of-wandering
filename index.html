@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>A Year of Wandering</title>
-<style>body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at center,#363762,#0d142f);color:#fff1d4;display:grid;place-content:center;text-align:center;font:16px Georgia,serif;line-height:2;padding:0 9vw}i{font-size:32px;animation:p 1.6s ease-in-out infinite alternate}@keyframes p{to{opacity:.28}}</style>
+<style>body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at center,#363762,#0d142f);color:#fff1d4;display:grid;place-content:center;text-align:center;font:16px Georgia,serif;line-height:2;padding:0 9vw}i{font-size:32px;animation:p 1.6s ease-in-out infinite alternate}@keyframes p{to{opacity:.28}}progress{width:min(220px,60vw);height:5px;accent-color:#ffdfa7;margin:auto}</style>
 <i>✧</i><p id="statusLine">正在打开收藏匣…</p>
-<script>
+<progress id="meter" max="100"></progress><script>
 (async()=>{
 const note=document.querySelector('#statusLine')
 const raw=location.hash.slice(1).replace(/-/g,'+').replace(/_/g,'/')
@@ -10,15 +10,43 @@ if(!window.crypto?.subtle){note.textContent='请复制完整链接，在 Safari 
 try{
 const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.charCodeAt(0)),{name:'AES-GCM'},false,['decrypt'])
 const root=new URL('.',location.href),jobs=new Map(),pending=new Map()
-async function get(id){
+const cache=window.caches?caches.open('wandering-encrypted-v4').catch(()=>null):Promise.resolve(null)
+const meter=document.getElementById('meter')
+async function get(id,first=false){
+ const file=new URL(id+'.bin',root).href
+ const disk=await cache
+ async function verify(bytes){
+  const hash=await crypto.subtle.digest('SHA-256',bytes)
+  return Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')===id
+ }
+ const found=await disk?.match(file).catch(()=>null)
+ if(found){
+  const bytes=await found.arrayBuffer()
+  if(await verify(bytes))return bytes
+ }
  for(let i=0;i<4;i++){
-  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),15000+i*4500)
+  const ac=new AbortController()
+  let timer
+  function reset(){clearTimeout(timer);timer=setTimeout(()=>ac.abort(),12000+i*4000)}
+  reset()
+  if(first&&i)note.textContent='网络有点慢，正在重试…'
   try{
    const r=await fetch(new URL(id+'.bin'+(i?'?retry='+i:''),root),{signal:ac.signal})
    if(!r.ok)throw Error()
-   const bytes=await r.arrayBuffer()
-   const hash=await crypto.subtle.digest('SHA-256',bytes)
-   if(Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')!==id)throw Error()
+   let bytes
+   if(r.body?.getReader){
+    const reader=r.body.getReader(),parts=[],total=Number(r.headers.get('content-length'))
+    let got=0
+    while(true){
+     const {value,done}=await reader.read()
+     if(done)break
+     reset();parts.push(value);got+=value.length
+     if(first&&total){meter.value=Math.min(99,Math.floor(got/total*100));note.textContent='正在打开收藏匣… '+meter.value+'%'}
+    }
+    bytes=await new Blob(parts).arrayBuffer()
+   }else bytes=await r.arrayBuffer()
+   if(!await verify(bytes))throw Error()
+   disk?.put(file,new Response(bytes)).catch(()=>{})
    return bytes
   }catch(e){if(i===3)throw e}
   finally{clearTimeout(timer)}
@@ -29,13 +57,17 @@ function chunk(id){
  return jobs.get(id)
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
-const {html,files,scripts,images}=JSON.parse(new TextDecoder().decode(await unlock('mobile',await get('dda98283afcec313867bb1f76b450c76'))))
+const gzip=typeof DecompressionStream==='function'
+let core=await unlock('mobile',await get(gzip?'889c70fdb474405656300351a972b2e8':'c66f2277253adfa89cd1fa71f749b9f1',true))
+if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+const {html,files,scripts,images,covers}=JSON.parse(new TextDecoder().decode(core))
+core=null
 async function load(path){
  if(images[path])return images[path]
  const [ids,start,len]=files[path],pieces=await Promise.all(ids.map(chunk))
  const bytes=await new Blob(pieces).slice(start,start+len).arrayBuffer()
  const raw=await unlock(path,bytes)
- const type={js:'text/javascript',mp3:'audio/mpeg',mp4:'video/mp4',jpg:'image/jpeg',png:'image/png'}[path.split('.').pop()]
+ const type={js:'text/javascript',mp3:'audio/mp4',mp4:'video/mp4',jpg:'image/webp',png:'image/webp'}[path.split('.').pop()]
  return URL.createObjectURL(new Blob([raw],{type}))
 }
 function asset(path){
@@ -43,6 +75,7 @@ function asset(path){
  return pending.get(path)
 }
 function picture(img,path){
+ if(img.closest('#kit')&&covers[path]){img.src=covers[path];return}
  if(images[path]){img.src=images[path];return}
  asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
 }
@@ -61,13 +94,19 @@ window.travelSound=async a=>{
  if(!a.src){a.src=src;if(a.dataset.seek)a.currentTime=Number(a.dataset.seek)}
 }
 new MutationObserver(list=>list.forEach(r=>r.addedNodes.forEach(bind))).observe(document.body,{childList:true,subtree:true})
-bind(document.body)
+bind(document.getElementById('cover'))
+window.travelVisit=i=>{
+ if(!i)bind(document.getElementById('night'))
+ const backgrounds=[[],['9-3.jpg','7-4.jpg'],['12-2.jpg'],[],[],[],['31-1.jpg']]
+ for(const n of backgrounds[i]||[])asset('acts/'+n).then(src=>document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')).catch(()=>{})
+ if(i)travelSound(sounds[i]).catch(()=>{})
+}
 for(const js of scripts){
  const script=document.createElement('script')
  script.textContent=js
  document.body.append(script)
 }
-for(const n of ['grain.svg','9-3.jpg','7-4.jpg','31-1.jpg','12-2.jpg']){
+for(const n of ['grain.svg']){
  asset('acts/'+n).then(src=>document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')).catch(()=>{})
 }
 travelSound(document.getElementById('song')).catch(()=>{})
