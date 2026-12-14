@@ -58,7 +58,7 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'889c70fdb474405656300351a972b2e8':'c66f2277253adfa89cd1fa71f749b9f1',true))
+let core=await unlock('mobile',await get(gzip?'3457848cbda4e5c23848b7ee794f1aa8':'6074bafa44996a0136b75df872def76a',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers}=JSON.parse(new TextDecoder().decode(core))
 core=null
@@ -67,7 +67,7 @@ async function load(path,background){
  const [ids,start,len]=files[path],pieces=await Promise.all(ids.map(id=>chunk(id,background)))
  const bytes=await new Blob(pieces).slice(start,start+len).arrayBuffer()
  const raw=await unlock(path,bytes)
- const type={js:'text/javascript',mp3:'audio/mp4',mp4:'video/mp4',jpg:'image/webp',png:'image/webp'}[path.split('.').pop()]
+ const type={js:'text/javascript',mp3:'audio/mp4',mp4:'video/mp4',jpg:'image/webp',png:'image/webp',webp:'image/webp'}[path.split('.').pop()]
  return URL.createObjectURL(new Blob([raw],{type}))
 }
 let foreground=0
@@ -137,7 +137,7 @@ const opening=[
  ['acts/28-3.jpg','acts/4.mp3','acts/27-1.jpg'],
  ['acts/offer.jpg','acts/5.mp3'],
  ['acts/31-5.jpg','acts/6.mp3','acts/30-1.jpg','acts/31-1.jpg'],
- ['finale/voice.mp3','finale/birthday.jpg','finale/happy.png','finale/fire.mp3','finale/dawn.mp3']
+ ['finale/voice.mp3',Object.keys(files).find(path=>path.endsWith('.webp')),'finale/birthday.jpg','finale/happy.png','finale/fire.mp3','finale/dawn.mp3']
 ]
 const players=new Map(tracks.map(a=>[a.dataset.file,a]))
 const ready=new Set(),running=new Set()
