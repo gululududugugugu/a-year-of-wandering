@@ -9,12 +9,13 @@ if(!/^[A-Za-z0-9+/]{43}$/.test(raw)){note.textContent='请用收到的完整邀�
 if(!navigator.serviceWorker||!window.crypto?.subtle||!window.DecompressionStream){note.textContent='请用新版 Safari 或 Chrome 打开完整邀请链接。';return}
 try{
 const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.charCodeAt(0)),{name:'AES-GCM'},false,['decrypt'])
-const encrypted=await (await fetch('./1945ef7741192487ca86c053fd0e2d08.bin')).arrayBuffer()
+const encrypted=await (await fetch('./8bc05cabd7c10f09a409e510e3ab74d8.bin')).arrayBuffer()
 const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:encrypted.slice(0,12),additionalData:new TextEncoder().encode('entry')},key,encrypted.slice(12))
 const {html,files}=JSON.parse(new TextDecoder().decode(data))
-await navigator.serviceWorker.register('./sw.js',{scope:'./'})
+const worker='./sw.js?v=2'
+await navigator.serviceWorker.register(worker,{scope:'./',updateViaCache:'none'})
 await navigator.serviceWorker.ready
-if(!navigator.serviceWorker.controller)await new Promise((ok,fail)=>{
+if(navigator.serviceWorker.controller?.scriptURL!==new URL(worker,location.href).href)await new Promise((ok,fail)=>{
  navigator.serviceWorker.addEventListener('controllerchange',ok,{once:true})
  setTimeout(fail,12000)
 })

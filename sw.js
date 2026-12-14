@@ -14,9 +14,9 @@ async function material(clientId,path){
   client.postMessage(path,[channel.port2])
  })
  if(!/^[0-9a-f]{32}$/.test(id))throw Error()
- const [ids,offset,length]=chunks[id]
+ const [ids,offset,length]=chunks[id]||[[id],0,undefined]
  const pieces=await Promise.all(ids.map(download))
- const encrypted=await new Blob(pieces).slice(offset,offset+length).arrayBuffer()
+ const encrypted=await new Blob(pieces).slice(offset,length===undefined?undefined:offset+length).arrayBuffer()
  const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:encrypted.slice(0,12),additionalData:new TextEncoder().encode(path)},key,encrypted.slice(12))
  if(!packed)return raw
  return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
@@ -36,14 +36,38 @@ async function deliver(e){
  return new Response(body,{headers})
 }
 self.addEventListener('fetch',e=>{
- if(e.request.url.startsWith(stage))e.respondWith(deliver(e).catch(()=>new Response(null,{status:404})))
+ if(e.request.url.startsWith(stage))e.respondWith(deliver(e).catch(()=>new Response(null,{status:503})))
 })
 
 const requests=new Map()
-function download(id){
- if(!requests.has(id)){
-  const task=fetch(root+id+'.bin').then(r=>{if(!r.ok)throw Error();return r.blob()})
-  requests.set(id,task.finally(()=>requests.delete(id)))
+const store=caches.open('wandering-sealed-v1').catch(()=>null)
+async function valid(blob,id){
+ const hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
+ return [...new Uint8Array(hash,0,16)].map(n=>n.toString(16).padStart(2,'0')).join('')===id
+}
+async function retrieve(id){
+ const url=root+id+'.bin',cache=await store
+ const cached=await cache?.match(url).catch(()=>null)
+ if(cached){
+  const blob=await cached.blob()
+  if(await valid(blob,id))return blob
  }
+ for(let i=0;i<4;i++){
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),12000+i*5000)
+  try{
+   const response=await fetch(url+(i?'?retry='+i:''),{signal:ctrl.signal,cache:i?'reload':'default'})
+   if(!response.ok)throw Error()
+   const blob=await response.blob()
+   if(!await valid(blob,id))throw Error()
+   await cache?.put(url,new Response(blob)).catch(()=>{})
+   return blob
+  }catch(err){
+   if(i===3)throw err
+   await new Promise(done=>setTimeout(done,300*(i+1)))
+  }finally{clearTimeout(timer)}
+ }
+}
+function download(id){
+ if(!requests.has(id))requests.set(id,retrieve(id).finally(()=>requests.delete(id)))
  return requests.get(id)
 }
