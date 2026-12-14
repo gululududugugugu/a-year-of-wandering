@@ -6,26 +6,76 @@
 const note=document.querySelector('#statusLine')
 const raw=location.hash.slice(1).replace(/-/g,'+').replace(/_/g,'/')
 if(!/^[A-Za-z0-9+/]{43}$/.test(raw)){note.textContent='请用收到的完整邀请链接打开。';return}
-if(!navigator.serviceWorker||!window.crypto?.subtle||!window.DecompressionStream){note.textContent='请用新版 Safari 或 Chrome 打开完整邀请链接。';return}
+if(!window.crypto?.subtle){note.textContent='请复制完整链接，在 Safari 或 Chrome 中打开。';return}
 try{
 const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.charCodeAt(0)),{name:'AES-GCM'},false,['decrypt'])
-const encrypted=await (await fetch('./cd906697758cb194dfb12734d642b9b7.bin')).arrayBuffer()
-const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:encrypted.slice(0,12),additionalData:new TextEncoder().encode('entry')},key,encrypted.slice(12))
-const {html,files}=JSON.parse(new TextDecoder().decode(data))
-const worker='./sw.js?v=2'
-await navigator.serviceWorker.register(worker,{scope:'./',updateViaCache:'none'})
-await navigator.serviceWorker.ready
-if(navigator.serviceWorker.controller?.scriptURL!==new URL(worker,location.href).href)await new Promise((ok,fail)=>{
- navigator.serviceWorker.addEventListener('controllerchange',ok,{once:true})
- setTimeout(fail,12000)
-})
+const root=new URL('.',location.href),jobs=new Map(),pending=new Map()
+async function get(id){
+ for(let i=0;i<4;i++){
+  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),15000+i*4500)
+  try{
+   const r=await fetch(new URL(id+'.bin'+(i?'?retry='+i:''),root),{signal:ac.signal})
+   if(!r.ok)throw Error()
+   const bytes=await r.arrayBuffer()
+   const hash=await crypto.subtle.digest('SHA-256',bytes)
+   if(Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')!==id)throw Error()
+   return bytes
+  }catch(e){if(i===3)throw e}
+  finally{clearTimeout(timer)}
+ }
+}
+function chunk(id){
+ if(!jobs.has(id))jobs.set(id,get(id).finally(()=>jobs.delete(id)))
+ return jobs.get(id)
+}
+function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
+const {html,files,scripts,images}=JSON.parse(new TextDecoder().decode(await unlock('mobile',await get('dda98283afcec313867bb1f76b450c76'))))
+async function load(path){
+ if(images[path])return images[path]
+ const [ids,start,len]=files[path],pieces=await Promise.all(ids.map(chunk))
+ const bytes=await new Blob(pieces).slice(start,start+len).arrayBuffer()
+ const raw=await unlock(path,bytes)
+ const type={js:'text/javascript',mp3:'audio/mpeg',mp4:'video/mp4',jpg:'image/jpeg',png:'image/png'}[path.split('.').pop()]
+ return URL.createObjectURL(new Blob([raw],{type}))
+}
+function asset(path){
+ if(!pending.has(path))pending.set(path,load(path).catch(e=>{pending.delete(path);throw e}))
+ return pending.get(path)
+}
+function picture(img,path){
+ if(images[path]){img.src=images[path];return}
+ asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
+}
+function bind(el){
+ if(!el.matches)return
+ if(el.matches('img[data-file],video[data-file]'))picture(el,el.dataset.file)
+ el.querySelectorAll('img[data-file],video[data-file]').forEach(n=>picture(n,n.dataset.file))
+}
 document.open()
-navigator.serviceWorker.addEventListener('message',e=>{
- if(e.source!==navigator.serviceWorker.controller||!e.ports[0]||!Object.hasOwn(files,e.data))return
- e.ports[0].postMessage([key,...files[e.data]])
-})
-document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><base href="./stage/"><meta name="referrer" content="no-referrer">'))
+document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer">'))
 document.close()
-}catch{note.textContent='没有打开收藏匣。请检查链接是否完整，或用 Safari、Chrome 刷新重试。'}
+window.travelImage=picture
+window.travelAsset=asset
+window.travelSound=async a=>{
+ const src=await asset(a.dataset.file)
+ if(!a.src){a.src=src;if(a.dataset.seek)a.currentTime=Number(a.dataset.seek)}
+}
+new MutationObserver(list=>list.forEach(r=>r.addedNodes.forEach(bind))).observe(document.body,{childList:true,subtree:true})
+bind(document.body)
+for(const js of scripts){
+ const script=document.createElement('script')
+ script.textContent=js
+ document.body.append(script)
+}
+for(const n of ['grain.svg','9-3.jpg','7-4.jpg','31-1.jpg','12-2.jpg']){
+ asset('acts/'+n).then(src=>document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')).catch(()=>{})
+}
+travelSound(document.getElementById('song')).catch(()=>{})
+}catch(e){
+ const text=document.createElement('p')
+ text.textContent='加载中断，轻点这里重试。也可以复制完整链接，用 Safari 或 Chrome 打开。'
+ text.onclick=()=>location.reload()
+ if(note.isConnected)note.replaceWith(text);else document.body.replaceChildren(text)
+}
 })()
 </script></html>
