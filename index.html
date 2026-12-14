@@ -58,10 +58,11 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'3457848cbda4e5c23848b7ee794f1aa8':'6074bafa44996a0136b75df872def76a',true))
+let core=await unlock('mobile',await get(gzip?'2a9d5685bdb9630e0b96a87129468128':'c4036070aa0be559d60543c385092537',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-const {html,files,scripts,images,covers}=JSON.parse(new TextDecoder().decode(core))
+const {html,files,scripts,images,covers,test}=JSON.parse(new TextDecoder().decode(core))
 core=null
+await Promise.all(Object.values(covers).map(src=>{const im=new Image();im.src=src;return im.decode()}))
 async function load(path,background){
  if(images[path])return images[path]
  const [ids,start,len]=files[path],pieces=await Promise.all(ids.map(id=>chunk(id,background)))
@@ -81,6 +82,8 @@ function asset(path,background=false){
  return pending.get(path)
 }
 function picture(img,path){
+ path=path.replace('acts/../ru/','ru/')
+ if(rendered.has(path)&&!img.closest('#kit')){img.src=rendered.get(path);return}
  if(img.closest('#kit')&&covers[path]){img.src=covers[path];return}
  if(images[path]){img.src=images[path];return}
  asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
@@ -93,6 +96,74 @@ function bind(el){
 document.open()
 document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{height:100%}</style>'))
 document.close()
+const decoded=new Map(),rendered=new Map()
+async function checkImage(path){
+ if(decoded.has(path))return decoded.get(path)
+ const job=(async()=>{
+  const src=await asset(path)
+  const im=new Image()
+  im.src=src
+  await im.decode()
+  if(!im.naturalWidth)throw Error(path)
+  rendered.set(path,src)
+  return im
+ })()
+ decoded.set(path,job)
+ try{return await job}catch(e){decoded.delete(path);pending.delete(path);throw e}
+}
+let gateId=0
+function cancelGate(){gateId++;document.getElementById('loadCurtain')?.remove()}
+async function waitForPictures(paths){
+ cancelGate()
+ const token=gateId
+ const curtain=document.createElement('div')
+ curtain.id='loadCurtain'
+ curtain.style.cssText='position:fixed;inset:0;z-index:8500;display:grid;place-content:center;text-align:center;background:#101933ed;color:#fff3ce;letter-spacing:.08em'
+ curtain.innerHTML='<p role="status"></p><progress style="width:180px;height:5px;accent-color:#ffd480"></progress>'
+ const text=curtain.firstChild,bar=curtain.lastChild
+ const list=[...new Set(paths)]
+ bar.max=list.length||1
+ let done=0
+ const tick=()=>{bar.value=done;text.textContent='正在整理照片　'+done+' / '+list.length}
+ tick()
+ const timer=setTimeout(()=>{if(token===gateId)document.body.append(curtain)},180)
+ try{
+  const pool=list.slice()
+  await Promise.all(Array.from({length:5},async()=>{
+   while(pool.length&&token===gateId){
+    await checkImage(pool.shift())
+    if(token!==gateId)return
+    done++;tick()
+   }
+  }))
+  await new Promise(requestAnimationFrame)
+  return token===gateId
+ }catch{
+  clearTimeout(timer)
+  if(token!==gateId)return false
+  text.textContent='有照片没能加载，检查网络后再试一次。'
+  bar.remove()
+  document.body.append(curtain)
+  return await new Promise(resolve=>{
+   for(const label of ['重新加载','返回']){
+    const b=document.createElement('button');b.textContent=label;b.className='cue'
+    b.onclick=()=>{cancelGate();resolve(label==='返回'?false:waitForPictures(paths))}
+    curtain.append(b)
+   }
+  })
+ }finally{clearTimeout(timer);curtain.remove()}
+}
+const allPics=Object.keys(files).filter(f=>/\.(jpg|png|webp)$/.test(f))
+window.waitForScene=async i=>{
+ plan(i)
+ const list=i===7?allPics:groups[i].filter(f=>allPics.includes(f))
+ if(i===0)bind(document.getElementById('night'))
+ return waitForPictures(list)
+}
+window.stopWaiting=cancelGate
+window.testMode=new URLSearchParams(location.search).get('preview')==='1'
+window.previewMemory={getItem(k){return this[k]??null},setItem(k,v){this[k]=v},removeItem(k){delete this[k]}}
+
 window.travelImage=picture
 window.travelAsset=asset
 window.travelSound=async (a,background=false)=>{
@@ -109,7 +180,7 @@ window.travelVisit=i=>{
 }
 for(const js of scripts){
  const script=document.createElement('script')
- script.textContent=js
+ script.textContent=testMode&&js.includes('localStorage')?js.replaceAll('localStorage','window.previewMemory'):js
  document.body.append(script)
 }
 for(const n of ['grain.svg']){
@@ -164,7 +235,8 @@ function plan(first){
  if(!navigator.connection?.saveData){
   for(let n=2;n<8;n++)order.push((first+n)%8)
  }
- queue=[...new Set(order.flatMap(i=>[...opening[i],...groups[i]]))]
+ const priority=order.flatMap(i=>[...opening[i],...groups[i]])
+ queue=[...new Set([...opening[first],...priority.filter(p=>allPics.includes(p)),...priority])]
  pump()
 }
 const visit=window.travelVisit
@@ -175,6 +247,7 @@ window.travelVisit=i=>{
 window.addEventListener('online',()=>plan(current()))
 document.addEventListener('visibilitychange',pump)
 plan(completed.size===7?7:current())
+if(testMode){const run=document.createElement('script');run.textContent=test;document.body.append(run)}
 }catch(e){
  const text=document.createElement('p')
  text.textContent='加载中断，轻点这里重试。也可以复制完整链接，用 Safari 或 Chrome 打开。'
