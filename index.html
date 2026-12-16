@@ -58,7 +58,7 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'b23623dff4cdcc6d974f0db570b15871':'633ef69bfca2016b25c8d91ea303852e',true))
+let core=await unlock('mobile',await get(gzip?'62411419883a5bca1eba5c39ef9cc73e':'e6163c49d47086008d0f5262ff098ea9',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test}=JSON.parse(new TextDecoder().decode(core))
 core=null
