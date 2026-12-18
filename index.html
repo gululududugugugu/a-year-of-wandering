@@ -14,12 +14,13 @@ const cache=window.caches?caches.open('wandering-encrypted-v4').catch(()=>null):
 const meter=document.getElementById('meter')
 async function get(id,first=false,background=false){
  const file=new URL(id+'.bin',root).href
- const disk=await cache
+ const bounded=p=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),900))])
+ const disk=await bounded(cache)
  async function verify(bytes){
   const hash=await crypto.subtle.digest('SHA-256',bytes)
   return Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')===id
  }
- const found=await disk?.match(file).catch(()=>null)
+ const found=disk&&await bounded(disk.match(file).catch(()=>null))
  if(found){
   const bytes=await found.arrayBuffer()
   if(await verify(bytes))return bytes
@@ -58,9 +59,9 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'b812a874dd25bb907bc45697bc4b1f49':'63bffae1eefc453dbc82f74f8be506c4',true))
+let core=await unlock('mobile',await get(gzip?'0c47791aa26fbd4a9c56423abe1e773a':'7d95b6a36c7abfb8e2da4ce0bea53425',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-const {html,files,scripts,images,covers,test}=JSON.parse(new TextDecoder().decode(core))
+const {html,files,scripts,images,covers,test,ruPreviews}=JSON.parse(new TextDecoder().decode(core))
 core=null
 await Promise.all(Object.values(covers).map(src=>{const im=new Image();im.src=src;return im.decode()}))
 async function load(path,background){
@@ -83,6 +84,11 @@ function asset(path,background=false){
 }
 function picture(img,path){
  path=path.replace('acts/../ru/','ru/')
+ if(ruPreviews[path]&&!img.closest('#kit')){
+  img.src=rendered.get(path)||ruPreviews[path]
+  if(!rendered.has(path))upgradeRussia(path)
+  return
+ }
  if(rendered.has(path)&&!img.closest('#kit')){img.src=rendered.get(path);return}
  if(img.closest('#kit')&&covers[path]){img.src=covers[path];return}
  if(images[path]){img.src=images[path];return}
@@ -97,9 +103,30 @@ document.open()
 document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{height:100%}</style>'))
 document.close()
 const decoded=new Map(),rendered=new Map()
+const upgrades=new Map()
+function upgradeRussia(path){
+ if(!upgrades.has(path)){
+  const job=asset(path,true).then(async src=>{
+   const full=new Image()
+   full.src=src
+   await full.decode()
+   rendered.set(path,src)
+   document.querySelectorAll('img[data-file]').forEach(im=>{
+    if(!im.closest('#kit')&&im.dataset.file.replace('acts/../ru/','ru/')===path)im.src=src
+   })
+  }).catch(()=>{upgrades.delete(path)})
+  upgrades.set(path,job)
+ }
+}
 async function checkImage(path){
  if(decoded.has(path))return decoded.get(path)
  const job=(async()=>{
+  if(ruPreviews[path]){
+   upgradeRussia(path)
+   const preview=new Image()
+   preview.src=ruPreviews[path]
+   try{await preview.decode();if(preview.naturalWidth)return preview}catch{}
+  }
   const src=await asset(path)
   const im=new Image()
   im.src=src
@@ -201,7 +228,7 @@ for(const path of Object.keys(files)){
  groups[group].push(path)
 }
 const opening=[
- ['ru/18_06.jpg','ru/winter.mp3','ru/20_03.jpg','ru/19_02.jpg','ru/25_02.jpg'],
+ ['ru/18_06.jpg','ru/20_03.jpg','ru/winter.mp3','ru/19_02.jpg','ru/25_02.jpg'],
  ['acts/7-1.jpg','acts/1.mp3','acts/7-4.jpg','acts/7-3.jpg','acts/10-1.jpg'],
  ['acts/12-4.jpg','acts/2.mp3','acts/12-2.jpg'],
  ['acts/22-1.jpg','acts/3.mp3','acts/18-2.jpg','acts/22-4.jpg','acts/18-1.jpg','acts/7.mp3','acts/field.mp4'],
