@@ -59,9 +59,9 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'0c47791aa26fbd4a9c56423abe1e773a':'7d95b6a36c7abfb8e2da4ce0bea53425',true))
+let core=await unlock('mobile',await get(gzip?'26c6d955355d2ff6ea2a8098ec8def7a':'96e90b1fa433edad78652f0753fed673',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-const {html,files,scripts,images,covers,test,ruPreviews}=JSON.parse(new TextDecoder().decode(core))
+const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
 core=null
 await Promise.all(Object.values(covers).map(src=>{const im=new Image();im.src=src;return im.decode()}))
 async function load(path,background){
@@ -86,7 +86,7 @@ function picture(img,path){
  path=path.replace('acts/../ru/','ru/')
  if(ruPreviews[path]&&!img.closest('#kit')){
   img.src=rendered.get(path)||ruPreviews[path]
-  if(!rendered.has(path))upgradeRussia(path)
+  if(!rendered.has(path)&&(!img.closest('#night')||!document.getElementById('night').hidden))upgradeRussia(path)
   return
  }
  if(rendered.has(path)&&!img.closest('#kit')){img.src=rendered.get(path);return}
@@ -183,7 +183,7 @@ async function waitForPictures(paths){
 const allPics=Object.keys(files).filter(f=>/\.(jpg|png|webp)$/.test(f))
 window.waitForScene=async i=>{
  plan(i)
- const list=i===7?allPics:groups[i].filter(f=>allPics.includes(f))
+ const list=groups[i].filter(f=>allPics.includes(f))
  if(i===0)bind(document.getElementById('night'))
  return waitForPictures(list)
 }
@@ -193,7 +193,121 @@ window.previewMemory={getItem(k){return this[k]??null},setItem(k,v){this[k]=v},r
 
 window.travelImage=picture
 window.travelAsset=asset
+// Use one gesture-unlocked audio context for the entire trip. Keep only the
+// playing and upcoming decoded buffers, and cache encrypted parts on disk.
+const AudioEngine=window.AudioContext||window.webkitAudioContext
+let engine
+const reads=new Map()
+function partBytes(part,background){
+ const [start,end,id,label]=part
+ if(!reads.has(id)){
+  if(reads.size>=9)reads.delete(reads.keys().next().value)
+  const job=id==='intro'?Promise.resolve(Uint8Array.from(atob(firstSound),c=>c.charCodeAt(0)).buffer):
+   chunk(id,background).then(b=>unlock(label,b))
+  reads.set(id,job.catch(e=>{reads.delete(id);throw e}))
+ }
+ return reads.get(id)
+}
+function unlockPlayer(){
+ if(!AudioEngine)return
+ try{
+  if(!engine){
+   engine=new AudioEngine()
+   const silent=engine.createBufferSource()
+   silent.buffer=engine.createBuffer(1,1,engine.sampleRate);silent.connect(engine.destination);silent.start()
+  }
+  if(engine.state!=='running')engine.resume().catch(()=>{})
+ }catch{}
+}
+for(const type of ['pointerdown','touchend','click','keydown'])document.addEventListener(type,unlockPlayer,true)
+class Sound{
+ constructor(path){
+  this.dataset={file:path};this.parts=clips[path];this.nodes=[];this.pos=0;this.level=0;this.version=0
+  this.paused=true;this.readyState=0;this.src='segments';this.loop=true
+ }
+ get volume(){return this.level}
+ set volume(v){this.level=v;if(this.gain)this.gain.gain.setTargetAtTime(v,engine.currentTime,.014)}
+ get currentTime(){
+  const now=engine?.currentTime||0
+  const node=this.nodes.find(n=>n.at<=now&&now<n.until)
+  return node?node.offset+now-node.at:this.pos
+ }
+ set currentTime(t){const resume=!this.paused;this.pause();this.pos=t;if(resume)this.play().catch(()=>{})}
+ pause(){
+  this.pos=this.currentTime;this.paused=true;this.version++
+  for(const n of this.nodes){n.src.onended=null;n.src.stop();n.src.disconnect()}
+  this.nodes=[];this.readyState=0
+ }
+ async play(){
+  unlockPlayer()
+  if(!engine)throw new Error('audio unavailable')
+  if(!this.paused)return
+  this.paused=false
+  const version=++this.version
+  if(!this.gain){this.gain=engine.createGain();this.gain.gain.value=this.level;this.gain.connect(engine.destination)}
+  const index=this.parts.findIndex(p=>p[1]>this.pos)
+  await this.schedule(version,index<0?0:index,index<0?0:this.pos,0)
+ }
+ async schedule(version,index,offset,time){
+  const part=this.parts[index]
+  let buf
+  try{
+   const bytes=await partBytes(part,false)
+   if(version!==this.version)return
+   buf=await engine.decodeAudioData(bytes.slice(0))
+  }catch(e){
+   if(version!==this.version)return
+   reads.delete(part[2])
+   if(!this.nodes.length)this.readyState=0
+   setTimeout(()=>{if(version===this.version)this.schedule(version,index,offset,time)},1500)
+   return
+  }
+  if(version!==this.version)return
+  const src=engine.createBufferSource()
+  src.buffer=buf;src.connect(this.gain)
+  const at=Math.max(time,engine.currentTime+.018),duration=Math.min(part[1]-offset,buf.duration-(offset-part[0]))
+  const item={at,until:at+duration,offset,src}
+  this.nodes.push(item);this.readyState=4
+  const next=(index+1)%this.parts.length
+  const queueNext=()=>{if(this.version===version)this.schedule(version,next,this.parts[next][0],item.until)}
+  src.onended=()=>{
+   if(this.version!==version)return
+   src.disconnect()
+   this.nodes=this.nodes.filter(n=>n!==item);this.pos=this.parts[next][0]
+   if(!this.nodes.length)this.readyState=0
+   else this.nodes[0].enqueue()
+  }
+  item.enqueue=queueNext
+  src.start(at,offset-part[0],duration)
+  if(this.nodes.length===1)queueNext()
+ }
+}
+window.makeSound=(path,element)=>{
+ if(AudioEngine&&clips[path])return new Sound(path)
+ const a=element||new Audio();a.dataset.file=path;return a
+}
+const hintAudio=document.createElement('button')
+hintAudio.style.cssText='position:fixed;z-index:9998;bottom:7%;left:50%;transform:translateX(-50%);padding:10px 16px;color:white;background:#171937df;border:1px solid #ffdcad77;border-radius:30px;font-size:13px'
+hintAudio.hidden=true
+document.body.append(hintAudio)
+let waitSince=0
+setInterval(()=>{
+ if(!started||paused||!(track instanceof Sound)||finale.matches('.waitSky,.curtain')||(!track.paused&&track.readyState>=2&&engine?.state==='running')){
+  waitSince=0;hintAudio.hidden=true;return
+ }
+ waitSince||=performance.now()
+ if(performance.now()-waitSince<2300)return
+ hintAudio.textContent=engine?.state==='running'?'音乐加载中 · 点此重试':'轻点开启音乐'
+ hintAudio.hidden=false
+},450)
+hintAudio.onclick=()=>{unlockPlayer();if(!paused){track.pause();switchTrack(track,800)}}
+
 window.travelSound=async (a,background=false)=>{
+ if(a instanceof Sound){
+  const from=a.dataset.file==='finale/fire.mp3'?48.78:a.currentTime
+  await partBytes(a.parts.find(p=>p[1]>from)||a.parts[0],background)
+  return
+ }
  const src=await asset(a.dataset.file,background)
  if(!a.src){a.src=src;if(a.dataset.seek)a.currentTime=Number(a.dataset.seek)}
 }
@@ -213,7 +327,7 @@ for(const js of scripts){
 for(const n of ['grain.svg']){
  asset('acts/'+n).then(src=>document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')).catch(()=>{})
 }
-travelSound(document.getElementById('song'),true).catch(()=>{})
+travelSound(song,true).catch(()=>{})
 // Keep the current scene and its successor ahead of the rest of the tour.
 const groups=Array.from({length:8},()=>[])
 for(const path of Object.keys(files)){
@@ -257,19 +371,20 @@ function pump(){
   warm(path).catch(()=>{}).finally(()=>{running.delete(path);pump()})
  }
 }
-function plan(first){
- const order=[first,(first+1)%8]
- if(!navigator.connection?.saveData){
-  for(let n=2;n<8;n++)order.push((first+n)%8)
+function plan(first,inside=false){
+ const next=Math.min(first+1,7)
+ const items=opening[first].filter(f=>players.has(f))
+ if(inside){
+  items.push(...opening[first].filter(f=>allPics.includes(f)))
+  if(!navigator.connection?.saveData)items.push(...opening[next].filter(f=>players.has(f)||allPics.includes(f)))
  }
- const priority=order.flatMap(i=>[...opening[i],...groups[i]])
- queue=[...new Set([...opening[first],...priority.filter(p=>allPics.includes(p)),...priority])]
+ queue=[...new Set(items)]
  pump()
 }
 const visit=window.travelVisit
 window.travelVisit=i=>{
  visit(i)
- plan(i)
+ plan(i,true)
 }
 window.addEventListener('online',()=>plan(current()))
 document.addEventListener('visibilitychange',pump)
