@@ -59,7 +59,7 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'e379d398c1448c98e16bf378d67315e9':'24b4a6f25af5d342b37d3697ebbc97ed',true))
+let core=await unlock('mobile',await get(gzip?'026dd53e004858f354cbb5ffef4ad5d9':'382ceb2674a353b2ffa63f0ea52dfcf5',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
 core=null
@@ -92,7 +92,7 @@ function picture(img,path){
  if(rendered.has(path)&&!img.closest('#kit')){img.src=rendered.get(path);return}
  if(img.closest('#kit')&&covers[path]){
   img.src=covers[path]
-  asset(path,true).then(src=>{if(img.isConnected&&img.dataset.file===path)img.src=src}).catch(()=>{})
+  if(pending.has(path))pending.get(path).then(src=>{if(img.isConnected&&img.dataset.file===path)img.src=src}).catch(()=>{})
   return
  }
  if(images[path]){img.src=images[path];return}
@@ -127,7 +127,7 @@ async function checkImage(path){
  if(decoded.has(path))return decoded.get(path)
  const job=(async()=>{
   if(ruPreviews[path]){
-   try{await upgradeRussia(path);if(rendered.has(path))return rendered.get(path)}catch{}
+   try{await Promise.race([upgradeRussia(path),new Promise(resolve=>setTimeout(resolve,1500))]);if(rendered.has(path))return rendered.get(path)}catch{}
    const preview=new Image()
    preview.src=ruPreviews[path]
    try{await preview.decode();if(preview.naturalWidth)return preview}catch{}
@@ -188,8 +188,7 @@ async function waitForPictures(paths){
 const allPics=Object.keys(files).filter(f=>/\.(jpg|png|webp)$/.test(f))
 window.waitForScene=async i=>{
  plan(i)
- const list=groups[i].filter(f=>allPics.includes(f))
- if(i===0)bind(document.getElementById('night'))
+ const list=opening[i]
  return waitForPictures(list)
 }
 window.stopWaiting=cancelGate
@@ -346,29 +345,46 @@ for(const path of Object.keys(files)){
  else if(path==='music.mp3')continue
  groups[group].push(path)
 }
+// Only the visible set blocks entry. The rest stays at background priority.
+const photos=(...ids)=>ids.map(id=>'acts/'+id+'.jpg')
 const opening=[
- ['ru/18_06.jpg','ru/20_03.jpg','ru/winter.mp3','ru/19_02.jpg','ru/25_02.jpg'],
- ['acts/7-1.jpg','acts/1.mp3','acts/7-4.jpg','acts/7-3.jpg','acts/10-1.jpg'],
- ['acts/12-4.jpg','acts/2.mp3','acts/12-2.jpg'],
- ['acts/22-1.jpg','acts/3.mp3','acts/18-2.jpg','acts/22-4.jpg','acts/18-1.jpg','acts/7.mp3','acts/field.mp4'],
- ['acts/28-3.jpg','acts/4.mp3','acts/27-1.jpg'],
- ['acts/offer.jpg','acts/5.mp3'],
- ['acts/31-5.jpg','acts/6.mp3','acts/30-1.jpg','acts/31-1.jpg'],
- ['finale/voice.mp3',Object.keys(files).find(path=>path.endsWith('.webp')),'finale/birthday.jpg','finale/happy.png','finale/fire.mp3','finale/dawn.mp3']
+ ['ru/17_02.jpg'],
+ photos('7-4','9-3','7-1','7-3','9-1','10-1'),
+ photos('12-4','12-2'),
+ photos('22-4','18-2','18-1'),
+ photos('28-3','27-1'),
+ photos('offer'),
+ photos('31-5','30-1','31-1'),
+ ['finale/birthday.jpg']
 ]
 const players=new Map(tracks.map(a=>[a.dataset.file,a]))
 const ready=new Set(),running=new Set()
-let queue=[]
+const cues=['ru/winter.mp3',...[1,2,3,4,5,6].map(i=>'acts/'+i+'.mp3'),'finale/voice.mp3']
+const priority=[
+ ['ru/18_06.jpg','ru/18_01.jpg','ru/20_08.jpg','ru/20_03.jpg','ru/19_02.jpg'],
+ photos('7-2','8-1','8-2'),photos('12-5','12-3'),
+ [...photos('22-2','14-4','14-3','16-3','22-1'),'acts/7.mp3'],
+ photos('27-3','27-2','28-2','28-1'),[],photos('31-4','31-2','32-1'),
+ ['finale/meadow.webp','finale/happy.png','finale/nancy.webp','finale/fire.mp3','finale/dawn.mp3','finale/face.js','finale/weights.js']
+]
+const first=i=>[cues[i],...opening[i]]
+const full=i=>[...first(i),...priority[i],...groups[i].filter(f=>allPics.includes(f)&&f!=='finale/tin.png')]
+let queue=[],lastPlan
 async function warm(path){
  const audio=players.get(path)
  if(audio){
   audio.preload='auto'
   await travelSound(audio,true)
- }else await asset(path,true)
+ }else{
+  const url=await asset(path,true)
+  if(covers[path])document.querySelectorAll('#kit img[data-file]').forEach(img=>{
+   if(img.dataset.file===path&&img.src!==url)img.src=url
+  })
+ }
  ready.add(path)
 }
 function pump(){
- if(document.hidden||!navigator.onLine||foreground)return
+ if(document.hidden||navigator.onLine===false||foreground)return
  while(queue.length&&running.size<2){
   const path=queue.shift()
   if(ready.has(path)||running.has(path)||!files[path])continue
@@ -376,24 +392,29 @@ function pump(){
   warm(path).catch(()=>{}).finally(()=>{running.delete(path);pump()})
  }
 }
-function plan(first,inside=false){
- const next=Math.min(first+1,7)
- const items=opening[first].filter(f=>players.has(f))
- if(inside){
-  items.push(...opening[first].filter(f=>allPics.includes(f)))
-  if(!navigator.connection?.saveData)items.push(...opening[next].filter(f=>players.has(f)||allPics.includes(f)))
+function plan(i,stage='entry'){
+ lastPlan=[i,stage]
+ const items=stage==='cover'?[cues[i],opening[i][0],'finale/tin.png',...opening[i].slice(1),...Object.keys(covers)]:full(i)
+ if(stage==='inside'&&!navigator.connection?.saveData){
+  if(i===1)items.push(...full(2),...first(3))
+  else if(i===4)items.push(...full(5),...first(6))
+  else if(i<7)items.push(...full(i+1))
+  if(i===3)items.push('acts/field.mp4')
  }
+ if(stage==='letter')items.unshift('finale/meadow.webp','finale/fire.mp3','finale/dawn.mp3')
  queue=[...new Set(items)]
  pump()
 }
+window.planMap=()=>plan(completed.size===7?7:current(),'map')
+window.planLetter=()=>plan(7,'letter')
 const visit=window.travelVisit
 window.travelVisit=i=>{
  visit(i)
- plan(i,true)
+ plan(i,'inside')
 }
-window.addEventListener('online',()=>plan(current()))
+window.addEventListener('online',()=>plan(...lastPlan))
 document.addEventListener('visibilitychange',pump)
-plan(completed.size===7?7:current())
+plan(completed.size===7?7:current(),'cover')
 if(testMode){const run=document.createElement('script');run.textContent=test;document.body.append(run)}
 }catch(e){
  const text=document.createElement('p')
