@@ -59,7 +59,7 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'1f248b88e161632cbe99cc12fcff8fac':'ec916137d7e2dfdb18185748112d05a7',true))
+let core=await unlock('mobile',await get(gzip?'e379d398c1448c98e16bf378d67315e9':'24b4a6f25af5d342b37d3697ebbc97ed',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
 core=null
@@ -69,7 +69,7 @@ async function load(path,background){
  const [ids,start,len]=files[path],pieces=await Promise.all(ids.map(id=>chunk(id,background)))
  const bytes=await new Blob(pieces).slice(start,start+len).arrayBuffer()
  const raw=await unlock(path,bytes)
- const type={js:'text/javascript',mp3:'audio/mp4',mp4:'video/mp4',jpg:'image/webp',png:'image/webp',webp:'image/webp'}[path.split('.').pop()]
+ const type={js:'text/javascript',mp3:'audio/mp4',mp4:'video/mp4',jpg:'image/jpeg',png:'image/png',webp:'image/webp'}[path.split('.').pop()]
  return URL.createObjectURL(new Blob([raw],{type}))
 }
 let foreground=0
@@ -90,7 +90,11 @@ function picture(img,path){
   return
  }
  if(rendered.has(path)&&!img.closest('#kit')){img.src=rendered.get(path);return}
- if(img.closest('#kit')&&covers[path]){img.src=covers[path];return}
+ if(img.closest('#kit')&&covers[path]){
+  img.src=covers[path]
+  asset(path,true).then(src=>{if(img.isConnected&&img.dataset.file===path)img.src=src}).catch(()=>{})
+  return
+ }
  if(images[path]){img.src=images[path];return}
  asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
 }
@@ -117,12 +121,13 @@ function upgradeRussia(path){
   }).catch(()=>{upgrades.delete(path)})
   upgrades.set(path,job)
  }
+ return upgrades.get(path)
 }
 async function checkImage(path){
  if(decoded.has(path))return decoded.get(path)
  const job=(async()=>{
   if(ruPreviews[path]){
-   upgradeRussia(path)
+   try{await upgradeRussia(path);if(rendered.has(path))return rendered.get(path)}catch{}
    const preview=new Image()
    preview.src=ruPreviews[path]
    try{await preview.decode();if(preview.naturalWidth)return preview}catch{}
