@@ -110,7 +110,7 @@ const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.cha
 const root=new URL('.',location.href),jobs=new Map(),pending=new Map()
 const cache=window.caches?caches.open('wandering-encrypted-v4').catch(()=>null):Promise.resolve(null)
 meter.style.display="block";admit(unlock).catch(()=>finish())
-async function get(id,first=false,background=false){
+async function get(id,first=false,background=false,audioPart=false){
  const file=new URL(id+'.bin',root).href
  const bounded=p=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),900))])
  const disk=await bounded(cache)
@@ -126,11 +126,11 @@ async function get(id,first=false,background=false){
  for(let i=0;i<4;i++){
   const ac=new AbortController()
   let timer
-  function reset(){clearTimeout(timer);timer=setTimeout(()=>ac.abort(),12000+i*4000)}
+  function reset(){clearTimeout(timer);timer=setTimeout(()=>ac.abort(),audioPart?4000+i*2000:12000+i*4000)}
   reset()
   if(first&&i)note.textContent='网络有点慢，正在重试…'
   try{
-   const r=await fetch(new URL(id+'.bin'+(i?'?retry='+i:''),root),{signal:ac.signal,priority:background?'low':'auto'})
+   const r=await fetch(new URL(id+'.bin'+(i?'?retry='+i:''),root),{signal:ac.signal,priority:audioPart?'high':background?'low':'auto'})
    if(!r.ok)throw Error()
    let bytes
    if(r.body?.getReader){
@@ -157,10 +157,13 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'d36afa9e4600981d9c359275d7feb078':'aeaf74bce645649692633d7b8c01d40f',true))
+let core=await unlock('mobile',await get(gzip?'bfaac5e9b43a1a1d87213587d070ee80':'9570334391ba9ce9fabf2167cdfcd8ee',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
 core=null
+const miniReady=get('aa2f78fba79a7881cc254632857d5ce0').then(bytes=>unlock('miniatures',bytes)).then(bytes=>{
+ Object.assign(ruPreviews,JSON.parse(new TextDecoder().decode(bytes)))
+}).catch(()=>{})
 await Promise.all(Object.values(covers).map(src=>{const im=new Image();im.src=src;return im.decode()}))
 async function load(path,background){
  if(images[path])return images[path]
@@ -180,21 +183,62 @@ function asset(path,background=false){
  }
  return pending.get(path)
 }
+const fullImages=new Map(),upgrading=new Map(),smallImages=new Map()
+function keyOf(img){return img.dataset.file?.replace('acts/../ru/','ru/')}
+function upgrade(path){
+ if(fullImages.has(path))return Promise.resolve(fullImages.get(path))
+ if(upgrading.has(path))return upgrading.get(path)
+ const job=asset(path,true).then(async url=>{
+  const im=new Image();im.src=url;await im.decode()
+  fullImages.set(path,url)
+  for(const el of document.querySelectorAll('img[data-file]'))if(keyOf(el)===path)el.src=url
+  if(path.startsWith('acts/'))document.documentElement.style.setProperty('--pic-'+path.slice(5).replace('.','-'),'url("'+url+'")')
+  return url
+ }).finally(()=>upgrading.delete(path))
+ upgrading.set(path,job);return job
+}
+function previewImage(path){
+ if(smallImages.has(path))return smallImages.get(path)
+ const job=(async()=>{
+  if(!ruPreviews[path])await miniReady
+  const url=ruPreviews[path]
+  if(!url)throw Error('No preview')
+  const im=new Image();im.src=url;await im.decode()
+  return im
+ })()
+ smallImages.set(path,job)
+ job.catch(()=>smallImages.delete(path))
+ return job
+}
 function picture(img,path){
  path=path.replace('acts/../ru/','ru/')
- if(ruPreviews[path]&&!img.closest('#kit')){
-  img.src=rendered.get(path)||ruPreviews[path]
-  if(!rendered.has(path)&&(!img.closest('#night')||!document.getElementById('night').hidden))upgradeRussia(path)
-  return
- }
- if(rendered.has(path)&&!img.closest('#kit')){img.src=rendered.get(path);return}
- if(img.closest('#kit')&&covers[path]){
-  img.src=covers[path]
-  if(pending.has(path))pending.get(path).then(src=>{if(img.isConnected&&img.dataset.file===path)img.src=src}).catch(()=>{})
-  return
- }
  if(images[path]){img.src=images[path];return}
+ if(fullImages.has(path)){img.src=fullImages.get(path);return}
+ if(img.closest('#kit')&&covers[path]){img.src=covers[path];return}
+ if(img.tagName==='IMG'&&/\.(jpg|png|webp)$/.test(path)){
+  if(ruPreviews[path])img.src=ruPreviews[path]
+  else miniReady.then(()=>{if(!fullImages.has(path)&&ruPreviews[path]&&keyOf(img)===path)img.src=ruPreviews[path]})
+  if(img.closest('#night')&&document.getElementById('night').hidden)return
+  const display=()=>upgrade(path).then(url=>{
+   if(!img.dataset.file||keyOf(img)===path)img.src=url
+  }).catch(()=>{if(img.isConnected&&keyOf(img)===path)setTimeout(display,3500)})
+  display();return
+ }
  asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
+}
+async function checkImage(path){
+ if(fullImages.has(path))return
+ if(ruPreviews[path])return previewImage(path).catch(()=>upgrade(path))
+ return Promise.any([previewImage(path),upgrade(path)])
+}
+window.fireThumbnail=async path=>{
+ if(fullImages.has(path)){
+  const img=new Image();img.src=fullImages.get(path)
+  try{await img.decode();return img}catch{}
+ }
+ try{return await previewImage(path)}catch{
+  const img=new Image();img.src=await upgrade(path);await img.decode();return img
+ }
 }
 function bind(el){
  if(!el.matches)return
@@ -207,43 +251,6 @@ document.open()
 document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{height:100%}</style>'))
 document.close()
 if(!preview)document.body.append(host)
-const decoded=new Map(),rendered=new Map()
-const upgrades=new Map()
-function upgradeRussia(path){
- if(!upgrades.has(path)){
-  const job=asset(path,true).then(async src=>{
-   const full=new Image()
-   full.src=src
-   await full.decode()
-   rendered.set(path,src)
-   document.querySelectorAll('img[data-file]').forEach(im=>{
-    if(!im.closest('#kit')&&im.dataset.file.replace('acts/../ru/','ru/')===path)im.src=src
-   })
-  }).catch(()=>{upgrades.delete(path)})
-  upgrades.set(path,job)
- }
- return upgrades.get(path)
-}
-async function checkImage(path){
- if(decoded.has(path))return decoded.get(path)
- const job=(async()=>{
-  if(ruPreviews[path]){
-   try{await Promise.race([upgradeRussia(path),new Promise(resolve=>setTimeout(resolve,1500))]);if(rendered.has(path))return rendered.get(path)}catch{}
-   const preview=new Image()
-   preview.src=ruPreviews[path]
-   try{await preview.decode();if(preview.naturalWidth)return preview}catch{}
-  }
-  const src=await asset(path)
-  const im=new Image()
-  im.src=src
-  await im.decode()
-  if(!im.naturalWidth)throw Error(path)
-  rendered.set(path,src)
-  return im
- })()
- decoded.set(path,job)
- try{return await job}catch(e){decoded.delete(path);pending.delete(path);throw e}
-}
 let gateId=0
 function cancelGate(){gateId++;document.getElementById('loadCurtain')?.remove()}
 async function waitForPictures(paths){
@@ -306,10 +313,10 @@ const reads=new Map()
 function partBytes(part,background){
  const [start,end,id,label]=part
  if(!reads.has(id)){
-  if(reads.size>=9)reads.delete(reads.keys().next().value)
+  if(reads.size>=32)reads.delete(reads.keys().next().value)
   const job=id==='intro'?Promise.resolve(Uint8Array.from(atob(firstSound),c=>c.charCodeAt(0)).buffer):
-   chunk(id,background).then(b=>unlock(label,b))
-  reads.set(id,job.catch(e=>{reads.delete(id);throw e}))
+   get(id,false,false,true).then(b=>unlock(label,b))
+  const entry=job.catch(e=>{if(reads.get(id)===entry)reads.delete(id);throw e});reads.set(id,entry)
  }
  return reads.get(id)
 }
@@ -355,6 +362,7 @@ class Sound{
  }
  async schedule(version,index,offset,time){
   const part=this.parts[index]
+  if(!navigator.connection?.saveData)partBytes(this.parts[(index+1)%this.parts.length],true).catch(()=>{})
   let buf
   try{
    const bytes=await partBytes(part,false)
@@ -362,7 +370,7 @@ class Sound{
    buf=await engine.decodeAudioData(bytes.slice(0))
   }catch(e){
    if(version!==this.version)return
-   reads.delete(part[2])
+   if(version===this.version)reads.delete(part[2])
    if(!this.nodes.length)this.readyState=0
    setTimeout(()=>{if(version===this.version)this.schedule(version,index,offset,time)},1500)
    return
@@ -405,7 +413,7 @@ setInterval(()=>{
  hintAudio.textContent=engine?.state==='running'?'音乐加载中 · 点此重试':'轻点开启音乐'
  hintAudio.hidden=false
 },450)
-hintAudio.onclick=()=>{unlockPlayer();if(!paused){track.pause();switchTrack(track,800)}}
+hintAudio.onclick=()=>{unlockPlayer();if(!paused){const part=track.parts?.find(p=>p[1]>track.currentTime);if(part&&track.readyState<2)reads.delete(part[2]);track.pause();switchTrack(track,800)}}
 
 window.travelSound=async (a,background=false)=>{
  if(a instanceof Sound){
@@ -421,7 +429,11 @@ bind(document.getElementById('cover'))
 window.travelVisit=i=>{
  if(!i)bind(document.getElementById('night'))
  const backgrounds=[[],['9-3.jpg','7-4.jpg'],['12-2.jpg'],[],[],[],['31-1.jpg']]
- for(const n of backgrounds[i]||[])asset('acts/'+n).then(src=>document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')).catch(()=>{})
+ for(const n of backgrounds[i]||[]){
+  const path='acts/'+n,src=fullImages.get(path)||ruPreviews[path]
+  if(src)document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')
+  upgrade(path).catch(()=>{})
+ }
  if(i)travelSound(sounds[i]).catch(()=>{})
 }
 for(const js of scripts){
@@ -485,17 +497,46 @@ async function warm(path){
  ready.add(path)
 }
 function pump(){
- if(document.hidden||navigator.onLine===false||foreground)return
+ if(document.hidden||foreground)return
  while(queue.length&&running.size<2){
   const path=queue.shift()
-  if(ready.has(path)||running.has(path)||!files[path])continue
+  if(ready.has(path)||running.has(path)||!files[path]||clips[path])continue
   running.add(path)
   warm(path).catch(()=>{}).finally(()=>{running.delete(path);pump()})
  }
 }
+// Audio has its own small queue, independent of image decoding and background downloads.
+let soundPlan=[],warmingSound=false
+function prepareScore(i){
+ const paths=[cues[i]]
+ if(i===3)paths.push('acts/7.mp3')
+ if(i<7)paths.push(cues[i+1])
+ if(i>=6)paths.push('finale/fire.mp3','finale/dawn.mp3')
+ const head=paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?1:0]).filter(Boolean)
+ soundPlan=[...head,...paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?2:1]).filter(Boolean)]
+ pumpScore()
+}
+async function pumpScore(){
+ if(warmingSound||document.hidden)return
+ warmingSound=true
+ try{
+  while(soundPlan.length&&!document.hidden){
+   const part=soundPlan.shift()
+   if(!reads.has(part[2]))try{await partBytes(part,true)}catch{}
+  }
+ }finally{warmingSound=false}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden){
+  pumpScore()
+  if(started&&!paused)unlockPlayer()
+ }
+})
+
 function plan(i,stage='entry'){
+ prepareScore(i)
  lastPlan=[i,stage]
- const items=stage==='cover'?[cues[i],opening[i][0],'finale/tin.png',...opening[i].slice(1),...Object.keys(covers)]:full(i)
+ const items=stage==='cover'?[...opening[i],...Object.keys(covers).filter(k=>k!=='finale/tin.png')]:full(i)
  if(stage==='inside'&&!navigator.connection?.saveData){
   if(i===1)items.push(...full(2),...first(3))
   else if(i===4)items.push(...full(5),...first(6))
@@ -503,7 +544,7 @@ function plan(i,stage='entry'){
   if(i===3)items.push('acts/field.mp4')
  }
  if(stage==='letter')items.unshift('finale/meadow.webp','finale/fire.mp3','finale/dawn.mp3')
- queue=[...new Set(items)]
+ if(stage==='inside'&&i<7)items.unshift(...opening[i],...opening[i+1]);queue=[...new Set(items)]
  pump()
 }
 window.planMap=()=>plan(completed.size===7?7:current(),'map')
