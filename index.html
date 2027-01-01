@@ -157,7 +157,7 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'c0dbe0d178bcfdaab26e8a675f74b426':'cc1651c2faf14c34497a2bbed65aa49b',true))
+let core=await unlock('mobile',await get(gzip?'99a5b2fdbf686c9bcc810086fc180c9d':'6825b12c4a1dff5a37e61d73ae6bc305',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
 core=null
@@ -486,7 +486,7 @@ const priority=[
  photos('7-2','8-1','8-2'),photos('12-5','12-3'),
  [...photos('22-2','14-4','14-3','16-3','22-1'),'acts/7.mp3'],
  photos('27-3','27-2','28-2','28-1'),[],photos('31-4','31-2','32-1'),
- ['finale/meadow.webp','finale/happy.png','finale/nancy.webp','finale/fire.mp3','finale/dawn.mp3','finale/face.js','finale/weights.js']
+ ['finale/nancy.webp','finale/fire.mp3','finale/dawn.mp3','finale/face.js','finale/weights.js']
 ]
 const first=i=>[cues[i],...opening[i]]
 const full=i=>[...first(i),...priority[i],...groups[i].filter(f=>allPics.includes(f)&&f!=='finale/tin.png')]
@@ -555,6 +555,7 @@ function plan(i,stage='entry'){
  queue=[...new Set(items)]
  pump()
 }
+window.planNextScene=i=>plan(Math.min(7,i+1),'map')
 window.planMap=()=>plan(completed.size===7?7:current(),'map')
 window.planLetter=()=>plan(7,'letter')
 const visit=window.travelVisit
