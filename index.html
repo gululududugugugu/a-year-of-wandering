@@ -41,12 +41,24 @@ for(let i=0;i<122;i++){
  star.style.cssText='left:'+Math.random()*99+'%;top:'+Math.random()*99+'%;font-size:'+d*8+'px;width:'+d+'px;height:'+d+'px;opacity:'+(.3+Math.random()*.7)
  lights.children[i%2].append(star)
 }
+// The first ticket gesture may precede the download of the application.
+const AudioEngine=window.AudioContext||window.webkitAudioContext
+let engine,manualEntry=false,nativeMode=!AudioEngine
+function unlockPlayer(){
+ if(nativeMode)return
+ try{
+  if(!engine||engine.state==='closed'){
+   engine=new AudioEngine()
+   const silent=engine.createBufferSource()
+   silent.buffer=engine.createBuffer(1,1,engine.sampleRate);silent.connect(engine.destination);silent.start()
+  }
+  if(engine.state!=='running')engine.resume().catch(()=>{})
+ }catch{nativeMode=true}
+}
+
 function rustle(){
  try{
- const ac=new (window.AudioContext||window.webkitAudioContext)()
- const stop=()=>{if(ac.state!=='closed')ac.close().catch(()=>{})}
- setTimeout(stop,1900)
- ac.resume().catch(()=>{})
+ const ac=engine;if(!ac)return
  const sr=ac.sampleRate,buf=ac.createBuffer(1,Math.floor(sr*.85),sr),a=buf.getChannelData(0)
  let prev=0,low=0
  for(let j=0;j<32;j++){
@@ -59,16 +71,16 @@ function rustle(){
    prev=n
   }
  }
- const src=ac.createBufferSource();src.buffer=buf;src.connect(ac.destination);src.onended=stop;src.start()
+ const src=ac.createBufferSource();src.buffer=buf;src.connect(ac.destination);src.onended=()=>src.disconnect();src.start()
  }catch{}
 }
-let started=false,autoTimer,failed=false,finish
+let torn=false,autoTimer,failed=false,finish
 const checked=new Promise(r=>finish=r)
 const delay=ms=>new Promise(r=>setTimeout(r,ms))
 async function tear(manual){
- if(started||failed)return
- started=true;clearTimeout(autoTimer)
- if(manual)rustle()
+ if(torn||failed)return
+ torn=true;clearTimeout(autoTimer)
+ if(manual){manualEntry=true;unlockPlayer();rustle()}
  ticket.disabled=true;pick('#prompt').style.display='none'
  try{
   if(!still&&ticket.animate){
@@ -108,7 +120,7 @@ if(!window.crypto?.subtle){note.textContent='请复制完整链接，在 Safari 
 try{
 const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.charCodeAt(0)),{name:'AES-GCM'},false,['decrypt'])
 const root=new URL('.',location.href),jobs=new Map(),pending=new Map()
-const cache=window.caches?caches.open('wandering-encrypted-v4').catch(()=>null):Promise.resolve(null)
+const cache=Promise.resolve().then(()=>window.caches?.open('wandering-encrypted-v4')).catch(()=>null)
 meter.style.display="block";admit(unlock).catch(()=>finish())
 async function get(id,first=false,background=false,audioPart=false){
  const file=new URL(id+'.bin',root).href
@@ -120,8 +132,8 @@ async function get(id,first=false,background=false,audioPart=false){
  }
  const found=disk&&await bounded(disk.match(file).catch(()=>null))
  if(found){
-  const bytes=await found.arrayBuffer()
-  if(await verify(bytes))return bytes
+  const bytes=await bounded(found.arrayBuffer().catch(()=>null))
+  if(bytes&&await verify(bytes))return bytes
  }
  for(let i=0;i<4;i++){
   const ac=new AbortController()
@@ -157,14 +169,29 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'99a5b2fdbf686c9bcc810086fc180c9d':'6825b12c4a1dff5a37e61d73ae6bc305',true))
+let core=await unlock('mobile',await get(gzip?'dc59b84bda2fb08a3007b47c61a51248':'83c909742ad2f11fea72324efb805b6a',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
 core=null
 let miniJob;function loadMinis(){return miniJob||=get('aa2f78fba79a7881cc254632857d5ce0',false,true).then(bytes=>unlock('miniatures',bytes)).then(bytes=>{
  Object.assign(ruPreviews,JSON.parse(new TextDecoder().decode(bytes)))
 }).catch(()=>{miniJob=null})}
-await Promise.all(Object.values(covers).map(src=>{const im=new Image();im.src=src;return im.decode()}))
+const reads=new Map()
+
+function partBytes(part,background=false){
+ const [,,id,label]=part
+ const cached=reads.get(id)
+ if(cached){reads.delete(id);reads.set(id,cached);return cached}
+ const job=id==='intro'?Promise.resolve(Uint8Array.from(atob(firstSound),c=>c.charCodeAt(0)).buffer):
+  get(id,false,background,true).then(b=>unlock(label,b))
+ const entry=job.catch(e=>{if(reads.get(id)===entry)reads.delete(id);throw e})
+ reads.set(id,entry)
+ if(reads.size>12)reads.delete(reads.keys().next().value)
+ return entry
+}
+
+// While the ticket animates, prime the next part of the locally embedded opening.
+if(!preview)partBytes(clips['music.mp3'][1]).catch(()=>{})
 async function load(path,background){
  if(images[path])return images[path]
  const [ids,start,len]=files[path],pieces=await Promise.all(ids.map(id=>chunk(id,background)))
@@ -188,10 +215,10 @@ function keyOf(img){return img.dataset.file?.replace('acts/../ru/','ru/')}
 function upgrade(path){
  if(fullImages.has(path))return Promise.resolve(fullImages.get(path))
  if(upgrading.has(path))return upgrading.get(path)
- const job=asset(path,true).then(async url=>{
+ const job=asset(path,false).then(async url=>{
   const im=new Image();im.src=url;await im.decode()
   decoded.set(path,im)
-  if(decoded.size>8)decoded.delete(decoded.keys().next().value)
+  if(decoded.size>maxPhotos)decoded.delete(decoded.keys().next().value)
   fullImages.set(path,url)
   for(const el of document.querySelectorAll('img[data-file]'))if(keyOf(el)===path&&!el.closest("#kit"))el.src=url
   if(path.startsWith('acts/'))document.documentElement.style.setProperty('--pic-'+path.slice(5).replace('.','-'),'url("'+url+'")')
@@ -229,21 +256,19 @@ function picture(img,path){
  asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
 }
 const decoded=new Map()
+const maxPhotos=innerWidth<760?4:7
 async function checkImage(path){
  const url=await upgrade(path)
  if(!decoded.has(path)){
   const img=new Image();img.src=url;await img.decode()
   decoded.set(path,img)
-  if(decoded.size>8)decoded.delete(decoded.keys().next().value)
+  if(decoded.size>maxPhotos)decoded.delete(decoded.keys().next().value)
  }
 }
 window.fireThumbnail=async path=>{
- if(fullImages.has(path)){
-  const img=new Image();img.src=fullImages.get(path)
-  try{await img.decode();return img}catch{}
- }
- try{return await previewImage(path)}catch{
-  const img=new Image();img.src=await upgrade(path);await img.decode();return img
+ try{return await previewImage(path)}
+ catch{
+  const img=new Image();img.src=await asset(path,true);await img.decode();return img
  }
 }
 function bind(el){
@@ -252,7 +277,7 @@ function bind(el){
  el.querySelectorAll('img[data-file],video[data-file]').forEach(n=>picture(n,n.dataset.file))
 }
 meter.value=100;pick('#readout').style.display='none'
-asset('ru/17_02.jpg',true).catch(()=>{})
+
 await checked
 document.open()
 document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{height:100%}</style>'))
@@ -276,7 +301,7 @@ async function waitForPictures(paths){
  const timer=setTimeout(()=>{if(token===gateId)document.body.append(curtain)},450)
  try{
   const pool=list.slice()
-  await Promise.all(Array.from({length:3},async()=>{
+  await Promise.all(Array.from({length:2},async()=>{
    while(pool.length&&token===gateId){
     await checkImage(pool.shift())
     if(token!==gateId)return
@@ -313,41 +338,37 @@ window.previewMemory={getItem(k){return this[k]??null},setItem(k,v){this[k]=v},r
 
 window.travelImage=picture
 window.travelAsset=asset
-// Use one gesture-unlocked audio context for the entire trip. Keep only the
-// playing and upcoming decoded buffers, and cache encrypted parts on disk.
-const AudioEngine=window.AudioContext||window.webkitAudioContext
-let engine
-const reads=new Map()
-function partBytes(part,background){
- const [start,end,id,label]=part
- if(!reads.has(id)){
-  if(reads.size>=32)reads.delete(reads.keys().next().value)
-  const job=id==='intro'?Promise.resolve(Uint8Array.from(atob(firstSound),c=>c.charCodeAt(0)).buffer):
-   get(id,false,false,true).then(b=>unlock(label,b))
-  const entry=job.catch(e=>{if(reads.get(id)===entry)reads.delete(id);throw e});reads.set(id,entry)
- }
- return reads.get(id)
-}
-function unlockPlayer(){
- if(!AudioEngine)return
- try{
-  if(!engine){
-   engine=new AudioEngine()
-   const silent=engine.createBufferSource()
-   silent.buffer=engine.createBuffer(1,1,engine.sampleRate);silent.connect(engine.destination);silent.start()
-  }
-  if(engine.state!=='running')engine.resume().catch(()=>{})
- }catch{}
-}
 for(const type of ['pointerdown','touchend','click','keydown'])document.addEventListener(type,unlockPlayer,true)
+let decoder=Promise.resolve()
+function decodePart(bytes,valid){
+ const job=decoder.then(async()=>{
+  if(!valid()||nativeMode)return
+  let timer
+  try{
+   return await Promise.race([
+    engine.decodeAudioData(bytes.slice(0)),
+    new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('decode timeout')),8000)})
+   ])
+  }catch{if(valid())nativeMode=true}
+  finally{clearTimeout(timer)}
+ })
+ decoder=job.catch(()=>{})
+ return job
+}
 class Sound{
  constructor(path){
   this.dataset={file:path};this.parts=clips[path];this.nodes=[];this.pos=0;this.level=0;this.version=0
   this.paused=true;this.readyState=0;this.src='segments';this.loop=true
  }
  get volume(){return this.level}
- set volume(v){this.level=v;if(this.gain)this.gain.gain.setTargetAtTime(v,engine.currentTime,.014)}
+ set volume(v){
+  if(this.level===v)return
+  this.level=v
+  if(this.gain)this.gain.gain.setTargetAtTime(v,this.gain.context.currentTime,.014)
+  if(this.media)this.media.volume=v
+ }
  get currentTime(){
+  if(this.media)return this.base+this.media.currentTime
   const now=engine?.currentTime||0
   const node=this.nodes.find(n=>n.at<=now&&now<n.until)
   return node?node.offset+now-node.at:this.pos
@@ -355,73 +376,110 @@ class Sound{
  set currentTime(t){const resume=!this.paused;this.pause();this.pos=t;if(resume)this.play().catch(()=>{})}
  pause(){
   this.pos=this.currentTime;this.paused=true;this.version++
+  clearTimeout(this.timer)
   for(const n of this.nodes){n.src.onended=null;n.src.stop();n.src.disconnect()}
   this.nodes=[];this.readyState=0
+  if(this.media){
+   this.media.onended=null;this.media.pause()
+   this.media.removeAttribute('src');this.media.load();this.media=null
+   URL.revokeObjectURL(this.mediaUrl)
+  }
  }
  async play(){
   unlockPlayer()
-  if(!engine)throw new Error('audio unavailable')
-  if(!this.paused)return
+  if(!this.paused){
+   if(this.media&&this.media.paused){await this.media.play();this.readyState=4}
+   return
+  }
   this.paused=false
   const version=++this.version
-  if(!this.gain){this.gain=engine.createGain();this.gain.gain.value=this.level;this.gain.connect(engine.destination)}
+  if(!nativeMode&&this.gain?.context!==engine){
+   this.gain=engine.createGain();this.gain.gain.value=this.level;this.gain.connect(engine.destination)
+  }
   const index=this.parts.findIndex(p=>p[1]>this.pos)
   await this.schedule(version,index<0?0:index,index<0?0:this.pos,0)
  }
+ async nativePlay(part,bytes,offset,next,version){
+  const audio=this.media||new Audio()
+  this.media=audio;this.readyState=0;this.base=part[0]
+  if(this.mediaUrl)URL.revokeObjectURL(this.mediaUrl)
+  audio.src=this.mediaUrl=URL.createObjectURL(new Blob([bytes],{type:'audio/mp4'}))
+  audio.volume=this.level;audio.currentTime=Math.max(0,offset-this.base)
+  audio.onended=()=>{
+   if(this.version!==version)return
+   this.readyState=0;this.pos=this.parts[next][0]
+   this.schedule(version,next,this.pos,0)
+  }
+  try{await audio.play();if(this.version===version)this.readyState=4}
+  catch{if(this.version===version)this.readyState=0}
+ }
  async schedule(version,index,offset,time){
-  const part=this.parts[index]
-  if(!navigator.connection?.saveData)partBytes(this.parts[(index+1)%this.parts.length],true).catch(()=>{})
-  let buf
+  const valid=()=>this.version===version
+  if(!valid())return
+  const part=this.parts[index],next=(index+1)%this.parts.length
+  let bytes
   try{
-   const bytes=await partBytes(part,false)
-   if(version!==this.version)return
-   buf=await engine.decodeAudioData(bytes.slice(0))
-  }catch(e){
-   if(version!==this.version)return
-   if(version===this.version)reads.delete(part[2])
-   if(!this.nodes.length)this.readyState=0
-   setTimeout(()=>{if(version===this.version)this.schedule(version,index,offset,time)},1500)
+   bytes=await partBytes(part)
+  }catch{
+   if(valid())this.timer=setTimeout(()=>this.schedule(version,index,offset,time),950)
    return
   }
-  if(version!==this.version)return
+  if(!valid())return
+  const buf=await decodePart(bytes,valid)
+  if(!valid())return
+  if(!buf){
+   const run=()=>{if(valid())this.nativePlay(part,bytes,offset,next,version)}
+   if(time&&engine&&time>engine.currentTime)this.timer=setTimeout(run,(time-engine.currentTime)*1000)
+   else await run()
+   partBytes(this.parts[next],true).catch(()=>{})
+   return
+  }
   const src=engine.createBufferSource()
   src.buffer=buf;src.connect(this.gain)
   const at=Math.max(time,engine.currentTime+.018),duration=Math.min(part[1]-offset,buf.duration-(offset-part[0]))
+  if(duration<=0){src.disconnect();return this.schedule(version,next,this.parts[next][0],time)}
   const item={at,until:at+duration,offset,src}
   this.nodes.push(item);this.readyState=4
-  const next=(index+1)%this.parts.length
-  const queueNext=()=>{if(this.version===version)this.schedule(version,next,this.parts[next][0],item.until)}
   src.onended=()=>{
-   if(this.version!==version)return
+   if(!valid())return
    src.disconnect()
    this.nodes=this.nodes.filter(n=>n!==item);this.pos=this.parts[next][0]
-   if(!this.nodes.length)this.readyState=0
-   else this.nodes[0].enqueue()
+   if(!this.nodes.length&&!this.media)this.readyState=0
   }
-  item.enqueue=queueNext
   src.start(at,offset-part[0],duration)
-  if(this.nodes.length===1)queueNext()
+  // Fetch compressed audio ahead of time. Expand only near a segment boundary.
+  partBytes(this.parts[next],true).catch(()=>{})
+  const queueNext=()=>{
+   if(!valid())return
+   const ms=(item.until-engine.currentTime-6)*1000
+   if(ms>50)this.timer=setTimeout(queueNext,ms)
+   else this.schedule(version,next,this.parts[next][0],item.until)
+  }
+  queueNext()
  }
 }
-window.makeSound=(path,element)=>{
- if(AudioEngine&&clips[path])return new Sound(path)
- const a=element||new Audio();a.dataset.file=path;return a
-}
+window.makeSound=path=>new Sound(path)
 const hintAudio=document.createElement('button')
 hintAudio.style.cssText='position:fixed;z-index:9998;bottom:7%;left:50%;transform:translateX(-50%);padding:10px 16px;color:white;background:#171937df;border:1px solid #ffdcad77;border-radius:30px;font-size:13px'
 hintAudio.hidden=true
 document.body.append(hintAudio)
 let waitSince=0
 setInterval(()=>{
- if(!started||paused||!(track instanceof Sound)||finale.matches('.waitSky,.curtain')||(!track.paused&&track.readyState>=2&&engine?.state==='running')){
+ if(!started||paused||finale.matches('.waitSky,.curtain,.outlight')||(!track.paused&&track.readyState>=2&&(track.media?!track.media.paused:engine?.state==='running'))){
   waitSince=0;hintAudio.hidden=true;return
  }
  waitSince||=performance.now()
  if(performance.now()-waitSince<2300)return
- hintAudio.textContent=engine?.state==='running'?'音乐加载中 · 点此重试':'轻点开启音乐'
+ hintAudio.textContent=track.media||engine?.state!=='running'?'轻点开启音乐':'音乐加载中 · 点此重试'
  hintAudio.hidden=false
 },450)
-hintAudio.onclick=()=>{unlockPlayer();if(!paused){const part=track.parts?.find(p=>p[1]>track.currentTime);if(part&&track.readyState<2)reads.delete(part[2]);track.pause();switchTrack(track,800)}}
+hintAudio.onclick=()=>{
+ if(paused)return
+ unlockPlayer()
+ if(track.media?.paused&&!track.media.error){track.play().catch(()=>{});return}
+ if(engine?.state==='running'&&track.readyState>=2)return
+ track.pause();switchTrack(track,800)
+}
 
 window.travelSound=async (a,background=false)=>{
  if(a instanceof Sound){
@@ -453,6 +511,7 @@ for(const n of ['grain.svg']){
  asset('acts/'+n).then(src=>document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')).catch(()=>{})
 }
 travelSound(song,true).catch(()=>{})
+if(manualEntry&&!preview&&!started)music()
 // Keep the current scene and its successor ahead of the rest of the tour.
 const groups=Array.from({length:8},()=>[])
 for(const path of Object.keys(files)){
@@ -497,14 +556,13 @@ async function warm(path){
   audio.preload='auto'
   await travelSound(audio,true)
  }else{
-  if(opening.flat().includes(path))await upgrade(path)
-  else await asset(path,true)
+  await asset(path,true)
  }
  ready.add(path)
 }
 function pump(){
  if(document.hidden||foreground)return
- while(queue.length&&running.size<2){
+ while(queue.length&&running.size<(lastPlan?.[1]==='cover'?1:2)){
   const path=queue.shift()
   if(ready.has(path)||running.has(path)||!files[path]||clips[path])continue
   running.add(path)
@@ -513,13 +571,13 @@ function pump(){
 }
 // Audio has its own small queue, independent of image decoding and background downloads.
 let soundPlan=[],warmingSound=false
-function prepareScore(i){
+function prepareScore(i,stage){
  const paths=[cues[i]]
  if(i===3)paths.push('acts/7.mp3')
- if(i<7)paths.push(cues[i+1])
+ if(i<7&&stage!=='cover'&&stage!=='map')paths.push(cues[i+1])
  if(i>=6)paths.push('finale/fire.mp3','finale/dawn.mp3')
  const head=paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?1:0]).filter(Boolean)
- soundPlan=[...head,...paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?2:1]).filter(Boolean)]
+ soundPlan=stage==='cover'?head:[...head,...paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?2:1]).filter(Boolean)]
  pumpScore()
 }
 async function pumpScore(){
@@ -539,22 +597,40 @@ document.addEventListener('visibilitychange',()=>{
  }
 })
 
+// Release off-stage media only after its elements have left the scene.
+function trimMedia(i){
+ const live=new Set(Array.from(document.querySelectorAll('img[data-file],video[data-file]'),keyOf))
+ for(let n=0;n<7;n++){
+  if(n===i||n===i+1)continue
+  for(const path of groups[n]){
+   if(live.has(path)||running.has(path)||upgrading.has(path)||!pending.has(path)||!/\.(?:jpg|webp|png|mp4)$/.test(path))continue
+   const job=pending.get(path)
+   pending.delete(path);fullImages.delete(path);decoded.delete(path);ready.delete(path)
+   if(path.startsWith('acts/'))document.documentElement.style.removeProperty('--pic-'+path.slice(5).replace('.','-'))
+   job.then(url=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url)}).catch(()=>{})
+  }
+ }
+}
 function plan(i,stage='entry'){
- prepareScore(i)
+ prepareScore(i,stage)
  lastPlan=[i,stage]
- if(i>=6&&stage!=='entry')loadMinis()
- const ahead=i<7&&!navigator.connection?.saveData
+ trimMedia(i)
+ if(i>=6&&stage!=='entry')loadMinis().catch(()=>{})
+ const ahead=i<7&&!navigator.connection?.saveData&&stage==='inside'
  const items=stage==='entry'?[]:[...opening[i]]
- if(stage!=='entry'){
+ if(stage==='cover'||stage==='map'){
+  items.push(...priority[i].slice(0,stage==='cover'?0:3))
+ }else if(stage!=='entry'){
   items.push(...priority[i].slice(0,i===0?3:1))
   if(ahead)items.push(...opening[i+1])
   items.push(...full(i))
   if(ahead)items.push(...priority[i+1])
-  if(i===3)items.push('acts/field.mp4')
+  if(i===3&&!navigator.connection?.saveData)items.push('acts/field.mp4')
  }
  queue=[...new Set(items)]
  pump()
 }
+window.addEventListener('pageshow',()=>{if(started&&!paused)unlockPlayer()})
 window.planNextScene=i=>plan(Math.min(7,i+1),'map')
 window.planMap=()=>plan(completed.size===7?7:current(),'map')
 window.planLetter=()=>plan(7,'letter')
