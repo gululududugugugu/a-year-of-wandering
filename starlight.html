@@ -44,7 +44,19 @@ for(let i=0;i<122;i++){
 // The first ticket gesture may precede the download of the application.
 const AudioEngine=window.AudioContext||window.webkitAudioContext
 let engine,manualEntry=false,nativeMode=!AudioEngine
-function unlockPlayer(){
+const devicePlayer=new Audio()
+ let deviceIntro
+ function playbackSession(){
+  try{if(navigator.audioSession&&navigator.audioSession.type==='auto')navigator.audioSession.type='playback'}catch{}
+ }
+ function primeDevice(){
+  playbackSession()
+  if(devicePlayer.src||!deviceIntro)return
+  devicePlayer.src=deviceIntro
+  devicePlayer.play().catch(()=>{})
+ }
+ function unlockPlayer(){
+  playbackSession()
  if(nativeMode)return
  try{
   if(!engine||engine.state==='closed'){
@@ -190,10 +202,11 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'dcd0aeb4c62a6986daef00c889fb48d2':'dfddf8102519ac84892c6ec9fdc6467e',true))
+let core=await unlock('mobile',await get(gzip?'bf6f2b5c20cbb7f8b16c069eec030c64':'77d6bc0439c5d0d96734b63258637ee4',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound,starter:initialPacks}=JSON.parse(new TextDecoder().decode(core))
 Object.assign(starter,initialPacks);core=null
+ deviceIntro=URL.createObjectURL(new Blob([Uint8Array.from(atob(firstSound),c=>c.charCodeAt(0))],{type:'audio/mp4'}))
 let miniJob;function loadMinis(){return miniJob||=get('aa2f78fba79a7881cc254632857d5ce0',false,true).then(bytes=>unlock('miniatures',bytes)).then(bytes=>{
  Object.assign(ruPreviews,JSON.parse(new TextDecoder().decode(bytes)))
 }).catch(()=>{miniJob=null})}
@@ -207,7 +220,7 @@ function partBytes(part,background=false){
   get(id,false,background,true).then(b=>unlock(label,b))
  const entry=job.catch(e=>{if(reads.get(id)===entry)reads.delete(id);throw e})
  reads.set(id,entry)
- if(reads.size>12)reads.delete(reads.keys().next().value)
+ if(reads.size>9)reads.delete(reads.keys().next().value)
  return entry
 }
 
@@ -270,14 +283,14 @@ function picture(img,path){
   img.style.visibility='hidden'
   img.addEventListener('load',()=>{img.style.visibility=''}, {once:true})
   const display=()=>upgrade(path).then(url=>{
-   if(!img.dataset.file||keyOf(img)===path)img.src=url
+   if((!img.dataset.file||keyOf(img)===path)&&img.src!==url)img.src=url
   }).catch(()=>{if(img.isConnected&&keyOf(img)===path)setTimeout(display,3500)})
   display();return
  }
  asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
 }
 const decoded=new Map()
-const maxPhotos=innerWidth<760?4:7
+const maxPhotos=innerWidth<760?2:5
 async function checkImage(path){
  const url=await upgrade(path)
  if(!decoded.has(path)){
@@ -433,7 +446,8 @@ class Sound{
   await this.schedule(version,index<0?0:index,index<0?0:this.pos,0)
  }
  async nativePlay(part,bytes,offset,next,version){
-  const audio=this.media||new Audio()
+  const audio=this.media||devicePlayer
+ for(const other of tracks)if(other!==this&&other.media===audio)other.pause()
   this.media=audio;this.readyState=0;this.base=part[0]
   if(this.mediaUrl)URL.revokeObjectURL(this.mediaUrl)
   audio.src=this.mediaUrl=URL.createObjectURL(new Blob([bytes],{type:'audio/mp4'}))
@@ -527,7 +541,7 @@ window.travelSound=async (a,background=false)=>{
 new MutationObserver(list=>list.forEach(r=>r.addedNodes.forEach(bind))).observe(document.body,{childList:true,subtree:true})
 bind(document.getElementById('cover'))
 window.travelVisit=i=>{
- if(!i)queueMicrotask(()=>bind(document.getElementById('night')))
+ if(!i)queueMicrotask(()=>{const photo=Array.from(document.querySelectorAll('#night img[data-file]')).find(im=>im.dataset.file==='ru/17_02.jpg');if(photo)picture(photo,photo.dataset.file)})
  const backgrounds=[[],['9-3.jpg','7-4.jpg'],['12-2.jpg'],[],[],[],['31-1.jpg']]
  for(const n of backgrounds[i]||[]){
   const path='acts/'+n,src=fullImages.get(path)
@@ -545,6 +559,69 @@ for(const n of ['grain.svg']){
  asset('acts/'+n).then(src=>document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')).catch(()=>{})
 }
 travelSound(song,true).catch(()=>{})
+// Limit painting behind full-screen scenes, and don't let a swipe activate the exit.
+const guardStyle=document.createElement('style')
+guardStyle.textContent=`
+html,body{overscroll-behavior:none}
+#night,.ruSun,.prelude,.trace.ice .exposure{touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none}
+@media(pointer:coarse),(max-width:760px){
+body.trip #world[inert],body.open #cover[inert]{visibility:hidden}
+body.trip #world[inert] *,body.open #cover[inert] *,#night[inert] *{animation-play-state:paused!important}
+#night .painter,#night .mittens,#night .alyosha,.trace.ice .exposure img,#night #frost{filter:none!important}
+.trace.ice .exposure{mask-image:none;animation:fadeup .42s both}
+#night.sunny .ruCloud,.morning #flight{visibility:hidden}
+#night .prelude .ruSun.held{will-change:transform}
+body.trip:after{mix-blend-mode:normal!important}
+}`
+document.head.append(guardStyle)
+let dragUntil=0
+document.addEventListener('pointerup',e=>{
+ if(e.target.closest?.('.ruSun,#frost,#veil,.boarding'))dragUntil=performance.now()+450
+},true)
+document.addEventListener('click',e=>{
+ if(performance.now()<dragUntil&&e.target.closest?.('#exitRu,#back')){
+  e.stopImmediatePropagation();e.preventDefault()
+ }
+},true)
+document.addEventListener('touchmove',e=>{
+ if(e.cancelable&&e.target.closest?.('#night,.trace.ice .exposure'))e.preventDefault()
+},{capture:true,passive:false})
+// Offer a real media element, with a separate user gesture, if Web Audio is silent.
+const alternate=document.createElement('button')
+alternate.style.cssText=hintAudio.style.cssText+';top:82px;bottom:auto;left:auto;right:16px;transform:none;white-space:nowrap'
+alternate.hidden=true
+document.body.append(alternate)
+let altTimer
+disc.addEventListener('click',()=>{
+ clearTimeout(altTimer)
+ alternate.hidden=!paused
+ alternate.textContent=nativeMode?'切回网页播放':'没听到声音？用系统播放'
+ altTimer=setTimeout(()=>alternate.hidden=true,8000)
+})
+function useDevice(){
+ alternate.hidden=true
+ tracks.forEach(a=>a.pause())
+ nativeMode=!nativeMode||!AudioEngine
+ paused=false;started=true
+ if(nativeMode)primeDevice()
+ else unlockPlayer()
+ switchTrack(track,400)
+ disc.style.animationPlayState='running'
+ disc.title=disc.ariaLabel='让音乐歇一会'
+}
+alternate.onclick=useDevice
+let lastPosition=-1,stillSince=0
+setInterval(()=>{
+ const t=track.currentTime
+ if(!started||paused||document.hidden||finale.matches('.waitSky,.curtain,.outlight')||t!==lastPosition){
+  stillSince=0;lastPosition=t;return
+ }
+ stillSince||=performance.now()
+ if(performance.now()-stillSince>3300&&!nativeMode){
+  alternate.textContent='音乐没响？用系统播放';alternate.hidden=false
+ }else if(!paused)alternate.hidden=true
+},700)
+
 if(manualEntry&&!preview&&!started)music()
 // Keep the current scene and its successor ahead of the rest of the tour.
 const groups=Array.from({length:8},()=>[])
@@ -590,10 +667,10 @@ async function warm(path){
   audio.preload='auto'
   await travelSound(audio,true)
  }else{
-  if(opening.flat().includes(path))await upgrade(path)
+  if(opening[lastPlan[0]].includes(path)&&lastPlan[1]!=='inside')await upgrade(path)
   else await asset(path,true)
  }
- ready.add(path)
+ ready.add(path);if(lastPlan?.[0]===0&&path===priority[0][2]&&!navigator.connection?.saveData)partBytes(clips[cues[1]][0],true).catch(()=>{})
 }
 function pump(){
  if(document.hidden||foreground)return
@@ -609,7 +686,7 @@ let soundPlan=[],warmingSound=false
 function prepareScore(i,stage){
  const paths=[cues[i]]
  if(i===3)paths.push('acts/7.mp3')
- if(i<7&&stage!=='cover')paths.push(cues[i+1])
+ if(i<7&&stage==='inside'&&i!==0)paths.push(cues[i+1])
  if(i>=6)paths.push('finale/fire.mp3','finale/dawn.mp3')
  const head=paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?1:0]).filter(Boolean)
  soundPlan=stage==='cover'?head:[...head,...paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?2:1]).filter(Boolean)]
@@ -654,12 +731,12 @@ function plan(i,stage='entry'){
  const ahead=i<7&&!navigator.connection?.saveData&&stage==='inside'
  const items=stage==='entry'?[]:[...opening[i]]
  if(stage==='cover'||stage==='map'){
-  items.push(...priority[i].slice(0,i===0?5:3))
+  if(stage==='map')items.push(...priority[i].slice(0,i===0?3:2))
  }else if(stage!=='entry'){
   items.push(...priority[i].slice(0,i===0?3:1))
-  if(ahead)items.push(...opening[i+1])
-  items.push(...full(i))
-  if(ahead)items.push(...priority[i+1])
+  if(ahead&&i!==0)items.push(...opening[i+1].slice(0,1))
+  if(i===0){items.push(...priority[0]);if(ahead)items.push(...opening[1].slice(0,1))}items.push(...full(i))
+  if(ahead)items.push(...opening[i+1],...priority[i+1])
   if(i===3&&!navigator.connection?.saveData)items.push('acts/field.mp4')
  }
  queue=[...new Set(items)]
@@ -677,6 +754,7 @@ window.travelVisit=i=>{
 window.addEventListener('online',()=>plan(...lastPlan))
 document.addEventListener('visibilitychange',pump)
 plan(completed.size===7?7:current(),'cover')
+ setTimeout(()=>{if(lastPlan[1]==='cover'&&!navigator.connection?.saveData)plan(lastPlan[0],'map')},1600)
 if(!preview){
  const arrival=document.getElementById('kit')
  if(arrival)await Promise.race([Promise.allSettled(Array.from(arrival.querySelectorAll('img'),im=>im.decode())),delay(550)])
