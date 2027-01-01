@@ -126,7 +126,7 @@ async function get(id,first=false,background=false,audioPart=false){
  for(let i=0;i<4;i++){
   const ac=new AbortController()
   let timer
-  function reset(){clearTimeout(timer);timer=setTimeout(()=>ac.abort(),audioPart?4000+i*2000:12000+i*4000)}
+  function reset(){clearTimeout(timer);timer=setTimeout(()=>ac.abort(),audioPart?5500+i*2000:18000+i*4000)}
   reset()
   if(first&&i)note.textContent='网络有点慢，正在重试…'
   try{
@@ -157,13 +157,13 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'bfaac5e9b43a1a1d87213587d070ee80':'9570334391ba9ce9fabf2167cdfcd8ee',true))
+let core=await unlock('mobile',await get(gzip?'c0dbe0d178bcfdaab26e8a675f74b426':'cc1651c2faf14c34497a2bbed65aa49b',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
 core=null
-const miniReady=get('aa2f78fba79a7881cc254632857d5ce0').then(bytes=>unlock('miniatures',bytes)).then(bytes=>{
+let miniJob;function loadMinis(){return miniJob||=get('aa2f78fba79a7881cc254632857d5ce0',false,true).then(bytes=>unlock('miniatures',bytes)).then(bytes=>{
  Object.assign(ruPreviews,JSON.parse(new TextDecoder().decode(bytes)))
-}).catch(()=>{})
+}).catch(()=>{miniJob=null})}
 await Promise.all(Object.values(covers).map(src=>{const im=new Image();im.src=src;return im.decode()}))
 async function load(path,background){
  if(images[path])return images[path]
@@ -190,8 +190,10 @@ function upgrade(path){
  if(upgrading.has(path))return upgrading.get(path)
  const job=asset(path,true).then(async url=>{
   const im=new Image();im.src=url;await im.decode()
+  decoded.set(path,im)
+  if(decoded.size>8)decoded.delete(decoded.keys().next().value)
   fullImages.set(path,url)
-  for(const el of document.querySelectorAll('img[data-file]'))if(keyOf(el)===path)el.src=url
+  for(const el of document.querySelectorAll('img[data-file]'))if(keyOf(el)===path&&!el.closest("#kit"))el.src=url
   if(path.startsWith('acts/'))document.documentElement.style.setProperty('--pic-'+path.slice(5).replace('.','-'),'url("'+url+'")')
   return url
  }).finally(()=>upgrading.delete(path))
@@ -200,7 +202,7 @@ function upgrade(path){
 function previewImage(path){
  if(smallImages.has(path))return smallImages.get(path)
  const job=(async()=>{
-  if(!ruPreviews[path])await miniReady
+  if(!ruPreviews[path])await loadMinis()
   const url=ruPreviews[path]
   if(!url)throw Error('No preview')
   const im=new Image();im.src=url;await im.decode()
@@ -216,9 +218,9 @@ function picture(img,path){
  if(fullImages.has(path)){img.src=fullImages.get(path);return}
  if(img.closest('#kit')&&covers[path]){img.src=covers[path];return}
  if(img.tagName==='IMG'&&/\.(jpg|png|webp)$/.test(path)){
-  if(ruPreviews[path])img.src=ruPreviews[path]
-  else miniReady.then(()=>{if(!fullImages.has(path)&&ruPreviews[path]&&keyOf(img)===path)img.src=ruPreviews[path]})
   if(img.closest('#night')&&document.getElementById('night').hidden)return
+  img.style.visibility='hidden'
+  img.addEventListener('load',()=>{img.style.visibility=''}, {once:true})
   const display=()=>upgrade(path).then(url=>{
    if(!img.dataset.file||keyOf(img)===path)img.src=url
   }).catch(()=>{if(img.isConnected&&keyOf(img)===path)setTimeout(display,3500)})
@@ -226,10 +228,14 @@ function picture(img,path){
  }
  asset(path).then(src=>{img.src=src}).catch(()=>{if(img.isConnected)setTimeout(()=>picture(img,path),3000)})
 }
+const decoded=new Map()
 async function checkImage(path){
- if(fullImages.has(path))return
- if(ruPreviews[path])return previewImage(path).catch(()=>upgrade(path))
- return Promise.any([previewImage(path),upgrade(path)])
+ const url=await upgrade(path)
+ if(!decoded.has(path)){
+  const img=new Image();img.src=url;await img.decode()
+  decoded.set(path,img)
+  if(decoded.size>8)decoded.delete(decoded.keys().next().value)
+ }
 }
 window.fireThumbnail=async path=>{
  if(fullImages.has(path)){
@@ -246,6 +252,7 @@ function bind(el){
  el.querySelectorAll('img[data-file],video[data-file]').forEach(n=>picture(n,n.dataset.file))
 }
 meter.value=100;pick('#readout').style.display='none'
+asset('ru/17_02.jpg',true).catch(()=>{})
 await checked
 document.open()
 document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{height:100%}</style>'))
@@ -258,18 +265,18 @@ async function waitForPictures(paths){
  const token=gateId
  const curtain=document.createElement('div')
  curtain.id='loadCurtain'
- curtain.style.cssText='position:fixed;inset:0;z-index:8500;display:grid;place-content:center;text-align:center;background:#101933ed;color:#fff3ce;letter-spacing:.08em'
+ curtain.style.cssText='position:fixed;inset:0;z-index:8500;display:grid;place-content:end center;padding-bottom:12vh;text-align:center;background:linear-gradient(transparent 52%,#101933cb);color:#fff3ce;letter-spacing:.08em'
  curtain.innerHTML='<p role="status"></p><progress style="width:180px;height:5px;accent-color:#ffd480"></progress>'
  const text=curtain.firstChild,bar=curtain.lastChild
  const list=[...new Set(paths)]
  bar.max=list.length||1
  let done=0
- const tick=()=>{bar.value=done;text.textContent='正在整理照片　'+done+' / '+list.length}
+ const tick=()=>{bar.value=done;text.textContent='正在冲洗照片　'+done+' / '+list.length}
  tick()
- const timer=setTimeout(()=>{if(token===gateId)document.body.append(curtain)},180)
+ const timer=setTimeout(()=>{if(token===gateId)document.body.append(curtain)},450)
  try{
   const pool=list.slice()
-  await Promise.all(Array.from({length:5},async()=>{
+  await Promise.all(Array.from({length:3},async()=>{
    while(pool.length&&token===gateId){
     await checkImage(pool.shift())
     if(token!==gateId)return
@@ -299,6 +306,7 @@ window.waitForScene=async i=>{
  const list=opening[i]
  return waitForPictures(list)
 }
+window.showReady=paths=>waitForPictures(paths.map(path=>path.replace('acts/../ru/','ru/')))
 window.stopWaiting=cancelGate
 window.testMode=new URLSearchParams(location.search).get('preview')==='1'
 window.previewMemory={getItem(k){return this[k]??null},setItem(k,v){this[k]=v},removeItem(k){delete this[k]}}
@@ -430,7 +438,7 @@ window.travelVisit=i=>{
  if(!i)bind(document.getElementById('night'))
  const backgrounds=[[],['9-3.jpg','7-4.jpg'],['12-2.jpg'],[],[],[],['31-1.jpg']]
  for(const n of backgrounds[i]||[]){
-  const path='acts/'+n,src=fullImages.get(path)||ruPreviews[path]
+  const path='acts/'+n,src=fullImages.get(path)
   if(src)document.documentElement.style.setProperty('--pic-'+n.replace('.','-'),'url("'+src+'")')
   upgrade(path).catch(()=>{})
  }
@@ -464,7 +472,7 @@ const opening=[
  ['ru/17_02.jpg'],
  photos('7-4','9-3','7-1','7-3','9-1','10-1'),
  photos('12-4','12-2'),
- photos('22-4','18-2','18-1'),
+ photos('22-4','18-2','18-1','22-1'),
  photos('28-3','27-1'),
  photos('offer'),
  photos('31-5','30-1','31-1'),
@@ -489,10 +497,8 @@ async function warm(path){
   audio.preload='auto'
   await travelSound(audio,true)
  }else{
-  const url=await asset(path,true)
-  if(covers[path])document.querySelectorAll('#kit img[data-file]').forEach(img=>{
-   if(img.dataset.file===path&&img.src!==url)img.src=url
-  })
+  if(opening.flat().includes(path))await upgrade(path)
+  else await asset(path,true)
  }
  ready.add(path)
 }
@@ -536,15 +542,17 @@ document.addEventListener('visibilitychange',()=>{
 function plan(i,stage='entry'){
  prepareScore(i)
  lastPlan=[i,stage]
- const items=stage==='cover'?[...opening[i],...Object.keys(covers).filter(k=>k!=='finale/tin.png')]:full(i)
- if(stage==='inside'&&!navigator.connection?.saveData){
-  if(i===1)items.push(...full(2),...first(3))
-  else if(i===4)items.push(...full(5),...first(6))
-  else if(i<7)items.push(...full(i+1))
+ if(i>=6&&stage!=='entry')loadMinis()
+ const ahead=i<7&&!navigator.connection?.saveData
+ const items=stage==='entry'?[]:[...opening[i]]
+ if(stage!=='entry'){
+  items.push(...priority[i].slice(0,i===0?3:1))
+  if(ahead)items.push(...opening[i+1])
+  items.push(...full(i))
+  if(ahead)items.push(...priority[i+1])
   if(i===3)items.push('acts/field.mp4')
  }
- if(stage==='letter')items.unshift('finale/meadow.webp','finale/fire.mp3','finale/dawn.mp3')
- if(stage==='inside'&&i<7)items.unshift(...opening[i],...opening[i+1]);queue=[...new Set(items)]
+ queue=[...new Set(items)]
  pump()
 }
 window.planMap=()=>plan(completed.size===7?7:current(),'map')
