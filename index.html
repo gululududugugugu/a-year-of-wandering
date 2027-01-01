@@ -122,45 +122,66 @@ const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.cha
 const root=new URL('.',location.href),jobs=new Map(),pending=new Map()
 const cache=Promise.resolve().then(()=>window.caches?.open('wandering-encrypted-v4')).catch(()=>null)
 meter.style.display="block";admit(unlock).catch(()=>finish())
+const backupRoot='https://raw.githubusercontent.com/gululududugugugu/a-year-of-wandering/main/'
+let preferBackupUntil=0
+const starter={}
 async function get(id,first=false,background=false,audioPart=false){
+ if(starter[id])return Uint8Array.from(atob(starter[id]),c=>c.charCodeAt(0)).buffer
  const file=new URL(id+'.bin',root).href
- const bounded=p=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),900))])
+ const bounded=p=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),400))])
  const disk=await bounded(cache)
  async function verify(bytes){
   const hash=await crypto.subtle.digest('SHA-256',bytes)
   return Array.from(new Uint8Array(hash,0,16),b=>b.toString(16).padStart(2,'0')).join('')===id
  }
- const found=disk&&await bounded(disk.match(file).catch(()=>null))
- if(found){
-  const bytes=await bounded(found.arrayBuffer().catch(()=>null))
+ if(disk)try{
+  const bytes=await bounded(disk.match(file).then(r=>r?.arrayBuffer()).catch(()=>null))
   if(bytes&&await verify(bytes))return bytes
- }
- for(let i=0;i<4;i++){
-  const ac=new AbortController()
-  let timer
-  function reset(){clearTimeout(timer);timer=setTimeout(()=>ac.abort(),audioPart?5500+i*2000:18000+i*4000)}
-  reset()
-  if(first&&i)note.textContent='网络有点慢，正在重试…'
-  try{
-   const r=await fetch(new URL(id+'.bin'+(i?'?retry='+i:''),root),{signal:ac.signal,priority:audioPart?'high':background?'low':'auto'})
-   if(!r.ok)throw Error()
+ }catch{}
+ for(let pass=0;pass<2;pass++){
+  const abort=new AbortController()
+  let wake,timer,progress=0
+  const early=new Promise(resolve=>{wake=resolve;timer=setTimeout(resolve,audioPart?1450:background?3600:2100)})
+  const mirror=Date.now()<preferBackupUntil
+  async function attempt(alt){
+   const address=alt?backupRoot+id+'.bin':file
+   const r=await fetch(address+(pass?'?retry=1':''),{
+    signal:abort.signal,priority:first||audioPart?'high':background?'low':'auto',
+    referrerPolicy:'no-referrer',credentials:'omit',cache:pass?'reload':'default'
+   })
+   if(!r.ok)throw Error('unavailable')
    let bytes
-   if(r.body?.getReader){
+   if(first&&r.body?.getReader){
     const reader=r.body.getReader(),parts=[],total=Number(r.headers.get('content-length'))
     let got=0
     while(true){
      const {value,done}=await reader.read()
      if(done)break
-     reset();parts.push(value);got+=value.length
-     if(first&&total){meter.value=Math.min(99,Math.floor(got/total*100));note.textContent='正在点亮星空… '+meter.value+'%'}
+     parts.push(value);got+=value.length
+     if(total){progress=Math.max(progress,Math.min(99,Math.floor(got/total*100)));meter.value=progress;note.textContent='正在点亮星空… '+progress+'%'}
     }
     bytes=await new Blob(parts).arrayBuffer()
    }else bytes=await r.arrayBuffer()
-   if(!await verify(bytes))throw Error()
-   disk?.put(file,new Response(bytes)).catch(()=>{})
+   if(!await verify(bytes))throw Error('invalid pack')
+   if(alt)preferBackupUntil=Date.now()+45000
+   else if(mirror)preferBackupUntil=0
    return bytes
-  }catch(e){if(i===3)throw e}
-  finally{clearTimeout(timer)}
+  }
+  const limit=setTimeout(()=>abort.abort(),(first?22000:audioPart?9000:12500)*(1+pass))
+  try{
+   const a=attempt(mirror).catch(e=>{wake();throw e})
+   const b=early.then(()=>attempt(!mirror))
+   const bytes=await new Promise((resolve,reject)=>{
+    let failed=0
+    const fail=()=>{if(++failed===2)reject(Error('media unavailable'))}
+    a.then(resolve,fail);b.then(resolve,fail)
+   })
+   try{disk?.put(file,new Response(bytes)).catch(()=>{})}catch{}
+   return bytes
+  }catch(e){
+   if(pass)throw e
+   if(first)note.textContent='网络有点慢，正在重试…'
+  }finally{abort.abort();clearTimeout(limit);clearTimeout(timer)}
  }
 }
 function chunk(id,background){
@@ -169,10 +190,10 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'dc59b84bda2fb08a3007b47c61a51248':'83c909742ad2f11fea72324efb805b6a',true))
+let core=await unlock('mobile',await get(gzip?'dcd0aeb4c62a6986daef00c889fb48d2':'dfddf8102519ac84892c6ec9fdc6467e',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound}=JSON.parse(new TextDecoder().decode(core))
-core=null
+const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound,starter:initialPacks}=JSON.parse(new TextDecoder().decode(core))
+Object.assign(starter,initialPacks);core=null
 let miniJob;function loadMinis(){return miniJob||=get('aa2f78fba79a7881cc254632857d5ce0',false,true).then(bytes=>unlock('miniatures',bytes)).then(bytes=>{
  Object.assign(ruPreviews,JSON.parse(new TextDecoder().decode(bytes)))
 }).catch(()=>{miniJob=null})}
@@ -191,7 +212,7 @@ function partBytes(part,background=false){
 }
 
 // While the ticket animates, prime the next part of the locally embedded opening.
-if(!preview)partBytes(clips['music.mp3'][1]).catch(()=>{})
+if(!preview){partBytes(clips['music.mp3'][1]).catch(()=>{});partBytes(clips['ru/winter.mp3'][0]).catch(()=>{})}
 async function load(path,background){
  if(images[path])return images[path]
  const [ids,start,len]=files[path],pieces=await Promise.all(ids.map(id=>chunk(id,background)))
@@ -215,7 +236,7 @@ function keyOf(img){return img.dataset.file?.replace('acts/../ru/','ru/')}
 function upgrade(path){
  if(fullImages.has(path))return Promise.resolve(fullImages.get(path))
  if(upgrading.has(path))return upgrading.get(path)
- const job=asset(path,false).then(async url=>{
+ const job=asset(path,true).then(async url=>{
   const im=new Image();im.src=url;await im.decode()
   decoded.set(path,im)
   if(decoded.size>maxPhotos)decoded.delete(decoded.keys().next().value)
@@ -283,47 +304,59 @@ document.open()
 document.write(html.replace('<html lang="zh-CN">','<html lang="zh-CN"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{height:100%}</style>'))
 document.close()
 if(!preview)document.body.append(host)
-let gateId=0
-function cancelGate(){gateId++;document.getElementById('loadCurtain')?.remove()}
-async function waitForPictures(paths){
+let gateId=0,activeGate
+function cancelGate(){gateId++;activeGate?.finish(false);activeGate=null}
+function waitForPictures(paths){
+ const list=[...new Set(paths)],name=list.join('|')
+ if(activeGate?.name===name)return Promise.resolve(false)
  cancelGate()
  const token=gateId
- const curtain=document.createElement('div')
- curtain.id='loadCurtain'
- curtain.style.cssText='position:fixed;inset:0;z-index:8500;display:grid;place-content:end center;padding-bottom:12vh;text-align:center;background:linear-gradient(transparent 52%,#101933cb);color:#fff3ce;letter-spacing:.08em'
- curtain.innerHTML='<p role="status"></p><progress style="width:180px;height:5px;accent-color:#ffd480"></progress>'
- const text=curtain.firstChild,bar=curtain.lastChild
- const list=[...new Set(paths)]
- bar.max=list.length||1
- let done=0
- const tick=()=>{bar.value=done;text.textContent='正在冲洗照片　'+done+' / '+list.length}
- tick()
- const timer=setTimeout(()=>{if(token===gateId)document.body.append(curtain)},450)
- try{
+ return new Promise(resolve=>{
+  const curtain=document.createElement('div')
+  curtain.id='loadCurtain'
+  curtain.style.cssText='position:fixed;inset:0;z-index:8500;display:grid;justify-items:center;place-content:end center;padding-bottom:12vh;text-align:center;background:linear-gradient(transparent 48%,#101933ef);color:#fff3ce;letter-spacing:.08em'
+  curtain.innerHTML='<p role="status"></p><progress style="width:180px;height:5px;accent-color:#ffd480"></progress><div style="display:flex;gap:12px;margin-top:16px"></div>'
+  const [text,bar,actions]=curtain.children
+  bar.max=list.length||1
+  let done=0,closed=false
+  const tick=()=>{bar.value=done;text.textContent='正在冲洗照片　'+done+' / '+list.length}
+  tick()
+  const timer=setTimeout(()=>document.body.append(curtain),450)
+  const more=setTimeout(()=>options(false),4800)
+  function finish(ok){
+   if(closed)return
+   closed=true;clearTimeout(timer);clearTimeout(more);curtain.remove()
+   if(token===gateId)activeGate=null
+   resolve(ok)
+  }
+  activeGate={name,finish}
+  function options(error){
+   if(closed)return
+   actions.replaceChildren()
+   const button=(label,fn)=>{
+    const el=document.createElement('button')
+    el.style.cssText='position:static;pointer-events:auto;background:#17233b;color:#fff5d5;border:1px solid #fff5d598;border-radius:22px;padding:10px 13px;font:14px sans-serif;cursor:pointer'
+    el.textContent=label;el.onclick=fn;actions.append(el)
+   }
+   if(error){
+    clearTimeout(timer);clearTimeout(more)
+    document.body.append(curtain)
+    text.textContent='有照片暂时没能加载。'
+    button('重试',()=>{const job=waitAgain();finish(job)})
+    function waitAgain(){activeGate=null;return waitForPictures(paths)}
+   }
+   button('先继续',()=>finish(true))
+   button('返回',()=>finish(false))
+  }
   const pool=list.slice()
-  await Promise.all(Array.from({length:2},async()=>{
-   while(pool.length&&token===gateId){
+  Promise.all(Array.from({length:3},async()=>{
+   while(pool.length&&!closed){
     await checkImage(pool.shift())
-    if(token!==gateId)return
+    if(closed)return
     done++;tick()
    }
-  }))
-  await new Promise(requestAnimationFrame)
-  return token===gateId
- }catch{
-  clearTimeout(timer)
-  if(token!==gateId)return false
-  text.textContent='有照片没能加载，检查网络后再试一次。'
-  bar.remove()
-  document.body.append(curtain)
-  return await new Promise(resolve=>{
-   for(const label of ['重新加载','返回']){
-    const b=document.createElement('button');b.textContent=label;b.className='cue'
-    b.onclick=()=>{cancelGate();resolve(label==='返回'?false:waitForPictures(paths))}
-    curtain.append(b)
-   }
-  })
- }finally{clearTimeout(timer);curtain.remove()}
+  })).then(()=>finish(true),()=>options(true))
+ })
 }
 const allPics=Object.keys(files).filter(f=>/\.(jpg|png|webp)$/.test(f))
 window.waitForScene=async i=>{
@@ -477,7 +510,8 @@ hintAudio.onclick=()=>{
  if(paused)return
  unlockPlayer()
  if(track.media?.paused&&!track.media.error){track.play().catch(()=>{});return}
- if(engine?.state==='running'&&track.readyState>=2)return
+ if(engine?.state==='running'&&track.readyState>=2&&!track.media)return
+ const part=track.parts.find(p=>p[1]>track.currentTime);if(part&&track.readyState<2)reads.delete(part[2])
  track.pause();switchTrack(track,800)
 }
 
@@ -493,7 +527,7 @@ window.travelSound=async (a,background=false)=>{
 new MutationObserver(list=>list.forEach(r=>r.addedNodes.forEach(bind))).observe(document.body,{childList:true,subtree:true})
 bind(document.getElementById('cover'))
 window.travelVisit=i=>{
- if(!i)bind(document.getElementById('night'))
+ if(!i)queueMicrotask(()=>bind(document.getElementById('night')))
  const backgrounds=[[],['9-3.jpg','7-4.jpg'],['12-2.jpg'],[],[],[],['31-1.jpg']]
  for(const n of backgrounds[i]||[]){
   const path='acts/'+n,src=fullImages.get(path)
@@ -556,13 +590,14 @@ async function warm(path){
   audio.preload='auto'
   await travelSound(audio,true)
  }else{
-  await asset(path,true)
+  if(opening.flat().includes(path))await upgrade(path)
+  else await asset(path,true)
  }
  ready.add(path)
 }
 function pump(){
  if(document.hidden||foreground)return
- while(queue.length&&running.size<(lastPlan?.[1]==='cover'?1:2)){
+ while(queue.length&&running.size<2){
   const path=queue.shift()
   if(ready.has(path)||running.has(path)||!files[path]||clips[path])continue
   running.add(path)
@@ -574,7 +609,7 @@ let soundPlan=[],warmingSound=false
 function prepareScore(i,stage){
  const paths=[cues[i]]
  if(i===3)paths.push('acts/7.mp3')
- if(i<7&&stage!=='cover'&&stage!=='map')paths.push(cues[i+1])
+ if(i<7&&stage!=='cover')paths.push(cues[i+1])
  if(i>=6)paths.push('finale/fire.mp3','finale/dawn.mp3')
  const head=paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?1:0]).filter(Boolean)
  soundPlan=stage==='cover'?head:[...head,...paths.map(path=>clips[path]?.[path==='finale/fire.mp3'?2:1]).filter(Boolean)]
@@ -619,7 +654,7 @@ function plan(i,stage='entry'){
  const ahead=i<7&&!navigator.connection?.saveData&&stage==='inside'
  const items=stage==='entry'?[]:[...opening[i]]
  if(stage==='cover'||stage==='map'){
-  items.push(...priority[i].slice(0,stage==='cover'?0:3))
+  items.push(...priority[i].slice(0,i===0?5:3))
  }else if(stage!=='entry'){
   items.push(...priority[i].slice(0,i===0?3:1))
   if(ahead)items.push(...opening[i+1])
