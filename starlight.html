@@ -562,6 +562,7 @@ travelSound(song,true).catch(()=>{})
 // Limit painting behind full-screen scenes, and don't let a swipe activate the exit.
 const guardStyle=document.createElement('style')
 guardStyle.textContent=`
+#afterglow .endingNote p{text-align:center;text-wrap:balance;text-indent:0}
 html,body{overscroll-behavior:none}
 #night,.ruSun,.prelude,.trace.ice .exposure{touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none}
 @media(pointer:coarse),(max-width:760px){
