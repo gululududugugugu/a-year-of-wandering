@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>A Year of Wandering</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>A Year of Wandering</title><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>A Year of Wandering</title>
 <meta name="theme-color" content="#111830"><style>html{height:100%;background:#111830}body{margin:0;min-height:100vh;min-height:100dvh;background:radial-gradient(ellipse at center,#363762,#0d142f);color:#fff1d4;display:grid;place-content:center;text-align:center;font:16px Georgia,serif;line-height:2;padding:0 9vw}i{font-size:32px;animation:p 1.6s ease-in-out infinite alternate}@keyframes p{to{opacity:.28}}progress{width:min(220px,60vw);height:5px;accent-color:#ffdfa7;margin:auto}</style>
 <div id="entryHost"></div><template><style>
 :host{all:initial;display:block;position:fixed;inset:0;z-index:2147483646;background:radial-gradient(ellipse at 50% 58%,#536da4,#253967 48%,#111830 93%);overflow:hidden;color:#ffefd3;font:14px Georgia,"Songti SC",serif;text-align:center}
@@ -46,7 +46,7 @@ const AudioEngine=window.AudioContext||window.webkitAudioContext
 let engine,manualEntry=false,nativeMode=!AudioEngine
 const devicePlayer=new Audio()
  let deviceIntro
- function playbackSession(){
+ function playbackSession(){if(window.listeningForBreath)return
   try{if(navigator.audioSession&&navigator.audioSession.type==='auto')navigator.audioSession.type='playback'}catch{}
  }
  function primeDevice(){
@@ -202,7 +202,7 @@ function chunk(id,background){
 }
 function unlock(name,b){return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.slice(12))}
 const gzip=typeof DecompressionStream==='function'
-let core=await unlock('mobile',await get(gzip?'cd9877d0713be0c5a40d367178f1ebbc':'69f51b3f9f915d9359dda6f8f8404ca6',true))
+let core=await unlock('mobile',await get(gzip?'0b3056fe2ffeb44ebcea4aa1910e4e56':'3bc8bd8c341696dd430930713941ae7f',true))
 if(gzip)core=await new Response(new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 const {html,files,scripts,images,covers,test,ruPreviews,clips,firstSound,starter:initialPacks}=JSON.parse(new TextDecoder().decode(core))
 Object.assign(starter,initialPacks);core=null
